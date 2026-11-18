@@ -32,7 +32,7 @@ type HTTPConfig struct {
 	MaxBodyBytes         int64
 	RequestTimeout       time.Duration
 	DisableAccessLog     bool
-	AccessLogSampleRate  float64
+	AccessLogSampleRate  float64 // 0 uses the default 10%; 1 logs every successful request.
 	SlowRequestThreshold time.Duration
 }
 
@@ -52,15 +52,16 @@ type PubSubComponentConfig struct {
 }
 
 type ReminderComponentConfig struct {
-	Enabled       bool
-	Notifier      reminder.Notifier
-	Name          string
-	PollInterval  time.Duration
-	BatchSize     int
-	ProcessingTTL time.Duration
-	RetryDelays   []time.Duration
-	Logger        *logger.Logger
-	Options       []reminder.Option
+	Enabled             bool
+	Notifier            reminder.Notifier
+	Name                string
+	PollInterval        time.Duration
+	BatchSize           int
+	DispatchConcurrency int
+	ProcessingTTL       time.Duration
+	RetryDelays         []time.Duration
+	Logger              *logger.Logger
+	Options             []reminder.Option
 }
 
 type ComponentsConfig struct {
@@ -246,6 +247,9 @@ func mergeReminderComponentConfig(current ReminderComponentConfig, incoming Remi
 	if incoming.BatchSize > 0 {
 		merged.BatchSize = incoming.BatchSize
 	}
+	if incoming.DispatchConcurrency > 0 {
+		merged.DispatchConcurrency = incoming.DispatchConcurrency
+	}
 	if incoming.ProcessingTTL > 0 {
 		merged.ProcessingTTL = incoming.ProcessingTTL
 	}
@@ -323,6 +327,9 @@ func (cfg ReminderComponentConfig) buildOptions() []reminder.Option {
 	}
 	if cfg.BatchSize > 0 {
 		options = append(options, reminder.WithBatchSize(cfg.BatchSize))
+	}
+	if cfg.DispatchConcurrency > 0 {
+		options = append(options, reminder.WithDispatchConcurrency(cfg.DispatchConcurrency))
 	}
 	if cfg.ProcessingTTL > 0 {
 		options = append(options, reminder.WithProcessingTTL(cfg.ProcessingTTL))

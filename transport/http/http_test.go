@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,13 +36,16 @@ func BenchmarkHTTPRequestMiddleware(b *testing.B) {
 	}
 	defer runtime.Shutdown(b.Context())
 
-	// Keep the benchmark focused on middleware work without flooding the test
-	// output. Access log entries are still formatted and passed through the
-	// logger, but Info-level writes are filtered.
+	// Exercise complete access log writes while keeping benchmark output quiet.
 	httpLogger := logger.GetLogger("http")
 	previousLevel := httpLogger.Level()
-	httpLogger.SetLevel(logger.Error)
-	b.Cleanup(func() { httpLogger.SetLevel(previousLevel) })
+	previousOutput := httpLogger.Output()
+	httpLogger.SetLevel(logger.Info)
+	httpLogger.SetOutput(io.Discard)
+	b.Cleanup(func() {
+		httpLogger.SetLevel(previousLevel)
+		httpLogger.SetOutput(previousOutput)
+	})
 
 	for _, tc := range []struct {
 		name             string
@@ -123,7 +127,7 @@ func TestRegisterRouteWithoutAuth(t *testing.T) {
 }
 
 func TestTelemetryMiddlewareRecordsRequest(t *testing.T) {
-	runtime, err := telemetry.New(nil, telemetry.Config{})
+	runtime, err := telemetry.New(context.TODO(), telemetry.Config{})
 	if err != nil {
 		t.Fatalf("telemetry.New: %v", err)
 	}

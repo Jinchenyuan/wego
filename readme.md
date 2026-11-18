@@ -29,6 +29,11 @@ The framework now includes a minimal reminder worker built on PostgreSQL and the
 - Recover stale processing reminders after restart
 - Cancel or reschedule reminders by key
 
+Reminder dispatch is sequential by default. Set `DispatchConcurrency` on
+`ReminderComponentConfig` to a value greater than one to process a claimed
+batch in parallel; configure this only when the notifier supports concurrent
+calls.
+
 ### Basic usage
 
 ```go
@@ -427,6 +432,11 @@ newline-delimited JSON. Redis TLS can be configured with
 `RedisConfig.TLSConfig`; TLS termination for public HTTP traffic is expected at
 the Kubernetes Ingress. Reusable CORS, security-header, and per-instance rate
 limit middleware is available in `middleware`.
+
+HTTP access logs sample 10% of successful requests by default and always log
+client errors, server errors, and requests slower than one second. Configure
+`HTTPConfig.AccessLogSampleRate` to change the success sample rate, or set it to
+`1` to log every successful request. `DisableAccessLog` turns access logging off.
 
 ### OpenTelemetry tracing
 

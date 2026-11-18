@@ -65,6 +65,38 @@ func TestStorePublishReadAckIntegration(t *testing.T) {
 	}
 }
 
+func TestAutoClaimBatchRestoresRetryCountsIntegration(t *testing.T) {
+	rdb := newIntegrationRedisClient(t)
+	ctx := context.Background()
+	store := NewStore(rdb, testOptions("wego:test:pubsub:autoclaim:"+strconv.FormatInt(time.Now().UnixNano(), 10)))
+	topic, group, consumer := "orders.created", "billing", "billing-1"
+	if err := store.EnsureGroup(ctx, topic, group); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := store.Publish(ctx, topic, Message{Key: strconv.Itoa(i), Data: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ReadGroup(ctx, Subscription{Topic: topic, Group: group}, consumer); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	entries, _, err := store.AutoClaim(ctx, Subscription{Topic: topic, Group: group}, "billing-2", "0-0", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("claimed entries = %d, want 2", len(entries))
+	}
+	for _, entry := range entries {
+		if got := entry.Values[fieldAttempt]; got != "2" {
+			t.Errorf("entry %s attempt = %q, want 2", entry.ID, got)
+		}
+	}
+}
+
 func TestServiceRetryToDLQIntegration(t *testing.T) {
 	rdb := newIntegrationRedisClient(t)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strings"
@@ -66,10 +67,6 @@ var defaultLogger = log.New(os.Stdout, "", 0)
 var exitProcess = os.Exit
 
 var loggerRegistry sync.Map
-
-const (
-	ansiReset = "\033[0m"
-)
 
 type Logger struct {
 	mu          sync.RWMutex
@@ -135,6 +132,28 @@ func (l *Logger) Level() Level {
 	return l.level
 }
 
+// SetOutput changes the destination used by this logger.
+func (l *Logger) SetOutput(w io.Writer) {
+	if l == nil || w == nil {
+		return
+	}
+	l.mu.RLock()
+	base := l.base
+	l.mu.RUnlock()
+	base.SetOutput(w)
+}
+
+// Output returns the current destination used by this logger.
+func (l *Logger) Output() io.Writer {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	base := l.base
+	l.mu.RUnlock()
+	return base.Writer()
+}
+
 func (l *Logger) Debug(v ...any) {
 	l.log(Debug, v...)
 }
@@ -190,21 +209,4 @@ func (l *Logger) logContext(ctx context.Context, level Level, v ...any) {
 		return
 	}
 	base.Println(string(data))
-}
-
-func levelColor(level Level) string {
-	switch level {
-	case Debug:
-		return "\033[36m"
-	case Info:
-		return "\033[32m"
-	case Warn:
-		return "\033[33m"
-	case Error:
-		return "\033[31m"
-	case Fatal:
-		return "\033[1;31m"
-	default:
-		return ""
-	}
 }

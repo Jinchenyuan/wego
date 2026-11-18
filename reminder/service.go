@@ -140,6 +140,9 @@ func (s *Service) processBatch(ctx context.Context) error {
 	if err != nil || len(reminders) == 0 {
 		return err
 	}
+	if s.opts.dispatchConcurrency > 1 && len(reminders) > 1 {
+		return s.dispatchBatch(ctx, reminders)
+	}
 
 	var result error
 	for _, item := range reminders {
@@ -147,6 +150,38 @@ func (s *Service) processBatch(ctx context.Context) error {
 			result = errors.Join(result, fmt.Errorf("dispatch reminder %s: %w", item.Key, err))
 			s.opts.logger.Error("reminder dispatch failed:", item.Key, err)
 		}
+	}
+	return result
+}
+
+func (s *Service) dispatchBatch(ctx context.Context, reminders []*Reminder) error {
+	workerCount := s.opts.dispatchConcurrency
+	workerCount = min(workerCount, len(reminders))
+	jobs := make(chan *Reminder)
+	errs := make(chan error, len(reminders))
+	var workers sync.WaitGroup
+	workers.Add(workerCount)
+	for i := 0; i < workerCount; i++ {
+		go func() {
+			defer workers.Done()
+			for item := range jobs {
+				if err := s.dispatch(ctx, item); err != nil {
+					errs <- fmt.Errorf("dispatch reminder %s: %w", item.Key, err)
+					s.opts.logger.Error("reminder dispatch failed:", item.Key, err)
+				}
+			}
+		}()
+	}
+	for _, item := range reminders {
+		jobs <- item
+	}
+	close(jobs)
+	workers.Wait()
+	close(errs)
+
+	var result error
+	for err := range errs {
+		result = errors.Join(result, err)
 	}
 	return result
 }

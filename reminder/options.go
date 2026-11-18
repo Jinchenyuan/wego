@@ -10,15 +10,16 @@ import (
 type Option func(*options)
 
 type options struct {
-	name          string
-	pollInterval  time.Duration
-	batchSize     int
-	processingTTL time.Duration
-	logger        *logger.Logger
-	retryDelays   []time.Duration
-	now           func() time.Time
-	telemetry     *telemetry.Runtime
-	metrics       *telemetry.Registry
+	name                string
+	pollInterval        time.Duration
+	batchSize           int
+	dispatchConcurrency int
+	processingTTL       time.Duration
+	logger              *logger.Logger
+	retryDelays         []time.Duration
+	now                 func() time.Time
+	telemetry           *telemetry.Runtime
+	metrics             *telemetry.Registry
 }
 
 func WithTelemetry(runtime *telemetry.Runtime, metrics *telemetry.Registry) Option {
@@ -30,12 +31,13 @@ func WithTelemetry(runtime *telemetry.Runtime, metrics *telemetry.Registry) Opti
 
 func defaultOptions() options {
 	return options{
-		name:          "reminder",
-		pollInterval:  time.Second,
-		batchSize:     32,
-		processingTTL: 2 * time.Minute,
-		retryDelays:   []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute},
-		now:           time.Now,
+		name:                "reminder",
+		pollInterval:        time.Second,
+		batchSize:           32,
+		dispatchConcurrency: 1,
+		processingTTL:       2 * time.Minute,
+		retryDelays:         []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute},
+		now:                 time.Now,
 	}
 }
 
@@ -59,6 +61,17 @@ func WithBatchSize(size int) Option {
 	return func(o *options) {
 		if size > 0 {
 			o.batchSize = size
+		}
+	}
+}
+
+// WithDispatchConcurrency sets the maximum number of reminders dispatched in
+// parallel from a claimed batch. The default is one to preserve serialized
+// notifier calls.
+func WithDispatchConcurrency(concurrency int) Option {
+	return func(o *options) {
+		if concurrency > 0 {
+			o.dispatchConcurrency = concurrency
 		}
 	}
 }

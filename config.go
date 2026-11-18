@@ -100,6 +100,9 @@ func (c Config) Validate() error {
 	if c.Components.Reminder.Enabled && c.Components.Reminder.Notifier == nil {
 		invalid("components.reminder.notifier", "is required")
 	}
+	if c.Components.Reminder.DispatchConcurrency < 0 {
+		invalid("components.reminder.dispatch_concurrency", "must not be negative")
+	}
 	return result
 }
 

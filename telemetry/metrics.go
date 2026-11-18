@@ -11,11 +11,29 @@ import (
 // Registry is a small Prometheus text-format registry. It deliberately keeps
 // labels bounded to prevent request data from becoming metric cardinality.
 type Registry struct {
-	mu       sync.Mutex
-	counters map[string]float64
+	mu           sync.Mutex
+	counters     map[string]float64
+	httpRequests map[httpRequestKey]httpRequestValues
 }
 
-func NewRegistry() *Registry { return &Registry{counters: make(map[string]float64)} }
+type httpRequestKey struct {
+	method string
+	route  string
+	status string
+}
+
+type httpRequestValues struct {
+	requests      float64
+	durationSum   float64
+	durationCount float64
+}
+
+func NewRegistry() *Registry {
+	return &Registry{
+		counters:     make(map[string]float64),
+		httpRequests: make(map[httpRequestKey]httpRequestValues),
+	}
+}
 
 func (r *Registry) Inc(name string, labels map[string]string) {
 	r.Add(name, labels, 1)
@@ -45,31 +63,51 @@ func (r *Registry) ObserveHTTPRequest(method, route, status string, durationSeco
 	if r == nil {
 		return
 	}
-	labels := `method="` + escapeLabelValue(method) + `",route="` + escapeLabelValue(route) + `",status="` + escapeLabelValue(status) + `"`
-	requestKey := "wego_http_server_requests_total{" + labels + "}"
-	durationKey := "wego_http_server_request_duration_seconds"
-	sumKey := durationKey + "_sum{" + labels + "}"
-	countKey := durationKey + "_count{" + labels + "}"
 	r.mu.Lock()
-	r.counters[requestKey]++
-	r.counters[sumKey] += durationSeconds
-	r.counters[countKey]++
+	if r.httpRequests == nil {
+		r.httpRequests = make(map[httpRequestKey]httpRequestValues)
+	}
+	key := httpRequestKey{method: method, route: route, status: status}
+	values := r.httpRequests[key]
+	values.requests++
+	values.durationSum += durationSeconds
+	values.durationCount++
+	r.httpRequests[key] = values
 	r.mu.Unlock()
 }
 
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		if r == nil {
+			return
+		}
 		r.mu.Lock()
-		keys := make([]string, 0, len(r.counters))
+		snapshot := make(map[string]float64, len(r.counters)+3*len(r.httpRequests))
 		for key := range r.counters {
+			snapshot[key] = r.counters[key]
+		}
+		httpSnapshot := make(map[httpRequestKey]httpRequestValues, len(r.httpRequests))
+		for key := range r.httpRequests {
+			httpSnapshot[key] = r.httpRequests[key]
+		}
+		r.mu.Unlock()
+
+		for key, values := range httpSnapshot {
+			labels := `method="` + escapeLabelValue(key.method) + `",route="` + escapeLabelValue(key.route) + `",status="` + escapeLabelValue(key.status) + `"`
+			snapshot["wego_http_server_requests_total{"+labels+"}"] += values.requests
+			snapshot["wego_http_server_request_duration_seconds_sum{"+labels+"}"] += values.durationSum
+			snapshot["wego_http_server_request_duration_seconds_count{"+labels+"}"] += values.durationCount
+		}
+
+		keys := make([]string, 0, len(snapshot))
+		for key := range snapshot {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			_, _ = fmt.Fprintf(w, "%s %g\n", key, r.counters[key])
+			_, _ = fmt.Fprintf(w, "%s %g\n", key, snapshot[key])
 		}
-		r.mu.Unlock()
 	})
 }
 

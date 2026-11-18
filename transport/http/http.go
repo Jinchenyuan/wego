@@ -39,7 +39,7 @@ type requestTiming struct {
 const requestTimingKey = "wego_request_timing"
 
 func NewHTTPServer(opts ...Options) *Server {
-	o := options{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second, AccessLogSampleRate: 1, SlowRequestThreshold: time.Second}
+	o := options{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second, AccessLogSampleRate: 0.1, SlowRequestThreshold: time.Second}
 	for _, opt := range opts {
 		opt(&o)
 	}

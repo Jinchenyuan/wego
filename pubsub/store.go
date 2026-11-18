@@ -122,12 +122,17 @@ func (s *Store) AutoClaim(ctx context.Context, sub Subscription, consumer string
 		return nil, start, err
 	}
 	entries := make([]Entry, 0, len(msgs))
+	ids := make([]string, 0, len(msgs))
 	for _, msg := range msgs {
-		values := toStringMap(msg.Values)
-		if retryCount, retryErr := s.pendingRetryCount(ctx, sub.Topic, sub.Group, msg.ID); retryErr == nil && retryCount > 0 {
-			values[fieldAttempt] = fmt.Sprint(retryCount)
+		ids = append(ids, msg.ID)
+		entries = append(entries, Entry{ID: msg.ID, Values: toStringMap(msg.Values)})
+	}
+	retryCounts, _ := s.pendingRetryCounts(ctx, sub.Topic, sub.Group, ids)
+	for i, entry := range entries {
+		if retryCount := retryCounts[entry.ID]; retryCount > 0 {
+			entry.Values[fieldAttempt] = fmt.Sprint(retryCount)
+			entries[i] = entry
 		}
-		entries = append(entries, Entry{ID: msg.ID, Values: values})
 	}
 	return entries, next, nil
 }
@@ -257,21 +262,34 @@ func effectiveRetry(sub Subscription, defaults RetryPolicy) RetryPolicy {
 	return retry
 }
 
-func (s *Store) pendingRetryCount(ctx context.Context, topic string, group string, id string) (int64, error) {
-	items, err := s.rdb.XPendingExt(ctx, &redis.XPendingExtArgs{
-		Stream: s.streamKey(topic),
-		Group:  group,
-		Start:  id,
-		End:    id,
-		Count:  1,
-	}).Result()
-	if err != nil {
-		return 0, err
+func (s *Store) pendingRetryCounts(ctx context.Context, topic, group string, ids []string) (map[string]int64, error) {
+	counts := make(map[string]int64, len(ids))
+	if len(ids) == 0 {
+		return counts, nil
 	}
-	if len(items) == 0 {
-		return 0, nil
+	commands := make([]*redis.XPendingExtCmd, len(ids))
+	_, err := s.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for i, id := range ids {
+			commands[i] = pipe.XPendingExt(ctx, &redis.XPendingExtArgs{
+				Stream: s.streamKey(topic),
+				Group:  group,
+				Start:  id,
+				End:    id,
+				Count:  1,
+			})
+		}
+		return nil
+	})
+	for i, command := range commands {
+		if command == nil {
+			continue
+		}
+		items, commandErr := command.Result()
+		if commandErr == nil && len(items) > 0 {
+			counts[ids[i]] = items[0].RetryCount
+		}
 	}
-	return items[0].RetryCount, nil
+	return counts, err
 }
 
 var retryAndAckScript = redis.NewScript(`
