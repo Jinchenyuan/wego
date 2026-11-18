@@ -23,14 +23,17 @@ type RedisConfig struct {
 }
 
 type HTTPConfig struct {
-	Port              int
-	ReadHeaderTimeout time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
-	IdleTimeout       time.Duration
-	MaxHeaderBytes    int
-	MaxBodyBytes      int64
-	RequestTimeout    time.Duration
+	Port                 int
+	ReadHeaderTimeout    time.Duration
+	ReadTimeout          time.Duration
+	WriteTimeout         time.Duration
+	IdleTimeout          time.Duration
+	MaxHeaderBytes       int
+	MaxBodyBytes         int64
+	RequestTimeout       time.Duration
+	DisableAccessLog     bool
+	AccessLogSampleRate  float64
+	SlowRequestThreshold time.Duration
 }
 
 type PubSubComponentConfig struct {

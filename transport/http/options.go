@@ -11,18 +11,21 @@ import (
 type Options func(o *options)
 
 type options struct {
-	Host              net.IP
-	Port              int
-	Type              transport.NetType
-	ReadHeaderTimeout time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
-	IdleTimeout       time.Duration
-	MaxHeaderBytes    int
-	MaxBodyBytes      int64
-	RequestTimeout    time.Duration
-	Telemetry         *telemetry.Runtime
-	Metrics           *telemetry.Registry
+	Host                 net.IP
+	Port                 int
+	Type                 transport.NetType
+	ReadHeaderTimeout    time.Duration
+	ReadTimeout          time.Duration
+	WriteTimeout         time.Duration
+	IdleTimeout          time.Duration
+	MaxHeaderBytes       int
+	MaxBodyBytes         int64
+	RequestTimeout       time.Duration
+	DisableAccessLog     bool
+	AccessLogSampleRate  float64
+	SlowRequestThreshold time.Duration
+	Telemetry            *telemetry.Runtime
+	Metrics              *telemetry.Registry
 }
 
 func WithTelemetry(runtime *telemetry.Runtime, metrics *telemetry.Registry) Options {
@@ -85,6 +88,18 @@ func WithRequestTimeout(d time.Duration) Options {
 	return func(o *options) {
 		if d > 0 {
 			o.RequestTimeout = d
+		}
+	}
+}
+
+func WithAccessLog(disabled bool, successSampleRate float64, slowRequestThreshold time.Duration) Options {
+	return func(o *options) {
+		o.DisableAccessLog = disabled
+		if successSampleRate > 0 && successSampleRate <= 1 {
+			o.AccessLogSampleRate = successSampleRate
+		}
+		if slowRequestThreshold > 0 {
+			o.SlowRequestThreshold = slowRequestThreshold
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"runtime/debug"
@@ -29,8 +30,16 @@ type Server struct {
 	listener net.Listener
 }
 
+type requestTiming struct {
+	startedAt time.Time
+	duration  time.Duration
+	complete  bool
+}
+
+const requestTimingKey = "wego_request_timing"
+
 func NewHTTPServer(opts ...Options) *Server {
-	o := options{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second}
+	o := options{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second, AccessLogSampleRate: 1, SlowRequestThreshold: time.Second}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -40,7 +49,11 @@ func NewHTTPServer(opts ...Options) *Server {
 	}
 
 	r := gin.New()
-	r.Use(recovery(), requestID(), telemetryMiddleware(o), requestLimits(o.MaxBodyBytes, o.RequestTimeout), accessLog())
+	r.Use(recovery(), requestID())
+	if !o.DisableAccessLog {
+		r.Use(accessLog(o.AccessLogSampleRate, o.SlowRequestThreshold))
+	}
+	r.Use(telemetryMiddleware(o), requestLimits(o.MaxBodyBytes, o.RequestTimeout))
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", o.Port),
 		Handler:           r,
@@ -57,6 +70,12 @@ func NewHTTPServer(opts ...Options) *Server {
 
 func telemetryMiddleware(opts options) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing, ok := c.Get(requestTimingKey)
+		if !ok {
+			timing = &requestTiming{startedAt: time.Now()}
+			c.Set(requestTimingKey, timing)
+		}
+		requestTime := timing.(*requestTiming)
 		ctx := c.Request.Context()
 		if opts.Telemetry != nil {
 			ctx = opts.Telemetry.Propagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
@@ -67,7 +86,6 @@ func telemetryMiddleware(opts options) gin.HandlerFunc {
 		)
 		defer span.End()
 		c.Request = c.Request.WithContext(ctx)
-		start := time.Now()
 		c.Next()
 
 		route := c.FullPath()
@@ -80,9 +98,9 @@ func telemetryMiddleware(opts options) gin.HandlerFunc {
 		if status >= http.StatusInternalServerError {
 			span.SetStatus(codes.Error, http.StatusText(status))
 		}
-		labels := map[string]string{"method": c.Request.Method, "route": route, "status": strconv.Itoa(status)}
-		opts.Metrics.Inc("wego_http_server_requests_total", labels)
-		opts.Metrics.Observe("wego_http_server_request_duration_seconds", labels, time.Since(start).Seconds())
+		requestTime.duration = time.Since(requestTime.startedAt)
+		requestTime.complete = true
+		opts.Metrics.ObserveHTTPRequest(c.Request.Method, route, strconv.Itoa(status), requestTime.duration.Seconds())
 	}
 }
 
@@ -122,11 +140,33 @@ func recovery() gin.HandlerFunc {
 		c.Next()
 	}
 }
-func accessLog() gin.HandlerFunc {
+func accessLog(successSampleRate float64, slowRequestThreshold time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		start := time.Now()
+		timing := &requestTiming{startedAt: time.Now()}
+		c.Set(requestTimingKey, timing)
 		c.Next()
-		logger.GetLogger("http").InfoContext(c.Request.Context(), "http method=", c.Request.Method, " path=", c.FullPath(), " status=", c.Writer.Status(), " duration_ms=", time.Since(start).Milliseconds(), " request_id=", strings.TrimSpace(c.GetString("request_id")))
+		duration := timing.duration
+		if !timing.complete {
+			duration = time.Since(timing.startedAt)
+		}
+		status := c.Writer.Status()
+		if status < http.StatusBadRequest && duration < slowRequestThreshold && successSampleRate < 1 && rand.Float64() >= successSampleRate {
+			return
+		}
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched"
+		}
+		fields := []any{"http method=", c.Request.Method, " route=", route, " status=", status, " duration_ms=", duration.Milliseconds(), " request_id=", strings.TrimSpace(c.GetString("request_id"))}
+		log := logger.GetLogger("http")
+		switch {
+		case status >= http.StatusInternalServerError:
+			log.ErrorContext(c.Request.Context(), fields...)
+		case status >= http.StatusBadRequest:
+			log.WarnContext(c.Request.Context(), fields...)
+		default:
+			log.InfoContext(c.Request.Context(), fields...)
+		}
 	}
 }
 

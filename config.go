@@ -69,6 +69,12 @@ func (c Config) Validate() error {
 	if c.HTTP.MaxBodyBytes < 0 {
 		invalid("http.max_body_bytes", "must not be negative")
 	}
+	if c.HTTP.AccessLogSampleRate < 0 || c.HTTP.AccessLogSampleRate > 1 {
+		invalid("http.access_log_sample_rate", "must be between 0 and 1")
+	}
+	if c.HTTP.SlowRequestThreshold < 0 {
+		invalid("http.slow_request_threshold", "must not be negative")
+	}
 	if c.Redis.Addr != "" {
 		if _, _, err := net.SplitHostPort(c.Redis.Addr); err != nil {
 			invalid("redis.addr", "must use host:port format")

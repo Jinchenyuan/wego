@@ -37,6 +37,26 @@ func (r *Registry) Observe(name string, labels map[string]string, value float64)
 	r.Add(name+"_count", labels, 1)
 }
 
+// ObserveHTTPRequest records the HTTP request counter and duration series using
+// the fixed, bounded label set used by the HTTP middleware. Keeping this hot
+// path specialized avoids allocating a labels map and sorting its keys for
+// every request.
+func (r *Registry) ObserveHTTPRequest(method, route, status string, durationSeconds float64) {
+	if r == nil {
+		return
+	}
+	labels := `method="` + escapeLabelValue(method) + `",route="` + escapeLabelValue(route) + `",status="` + escapeLabelValue(status) + `"`
+	requestKey := "wego_http_server_requests_total{" + labels + "}"
+	durationKey := "wego_http_server_request_duration_seconds"
+	sumKey := durationKey + "_sum{" + labels + "}"
+	countKey := durationKey + "_count{" + labels + "}"
+	r.mu.Lock()
+	r.counters[requestKey]++
+	r.counters[sumKey] += durationSeconds
+	r.counters[countKey]++
+	r.mu.Unlock()
+}
+
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -64,7 +84,13 @@ func metricKey(name string, labels map[string]string) string {
 	sort.Strings(keys)
 	pairs := make([]string, 0, len(keys))
 	for _, key := range keys {
-		pairs = append(pairs, key+`="`+strings.ReplaceAll(labels[key], `"`, `\\"`)+`"`)
+		pairs = append(pairs, key+`="`+escapeLabelValue(labels[key])+`"`)
 	}
 	return name + "{" + strings.Join(pairs, ",") + "}"
 }
+
+func escapeLabelValue(value string) string {
+	return metricLabelEscaper.Replace(value)
+}
+
+var metricLabelEscaper = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\n", `\n`)

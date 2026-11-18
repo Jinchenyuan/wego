@@ -120,7 +120,7 @@ func New(opts ...Options) (*Mesa, error) {
 	}
 	if o.HttpPort > 0 {
 		hcfg := o.HTTPConfig
-		hs := httptransport.NewHTTPServer(httptransport.WithHost(net.ParseIP("0.0.0.0")), httptransport.WithPort(o.HttpPort), httptransport.WithType(transport.HTTP), httptransport.WithTimeouts(hcfg.ReadHeaderTimeout, hcfg.ReadTimeout, hcfg.WriteTimeout, hcfg.IdleTimeout), httptransport.WithMaxHeaderBytes(hcfg.MaxHeaderBytes), httptransport.WithMaxBodyBytes(hcfg.MaxBodyBytes), httptransport.WithRequestTimeout(hcfg.RequestTimeout), httptransport.WithTelemetry(m.Telemetry, m.Metrics))
+		hs := httptransport.NewHTTPServer(httptransport.WithHost(net.ParseIP("0.0.0.0")), httptransport.WithPort(o.HttpPort), httptransport.WithType(transport.HTTP), httptransport.WithTimeouts(hcfg.ReadHeaderTimeout, hcfg.ReadTimeout, hcfg.WriteTimeout, hcfg.IdleTimeout), httptransport.WithMaxHeaderBytes(hcfg.MaxHeaderBytes), httptransport.WithMaxBodyBytes(hcfg.MaxBodyBytes), httptransport.WithRequestTimeout(hcfg.RequestTimeout), httptransport.WithAccessLog(hcfg.DisableAccessLog, hcfg.AccessLogSampleRate, hcfg.SlowRequestThreshold), httptransport.WithTelemetry(m.Telemetry, m.Metrics))
 		m.registerHealthRoutes(hs)
 		m.servers = append(m.servers, hs)
 	}
