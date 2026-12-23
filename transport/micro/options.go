@@ -12,6 +12,8 @@ type ServiceScheme struct {
 	Name    string
 	Version string
 	Port    int
+	// InstanceID must be unique among live instances of Name. Empty generates a UUID.
+	InstanceID string
 }
 
 type options struct {

@@ -1,0 +1,7 @@
+scenario,round,build,status,read_all_alloc_pct,grow_slice_alloc_pct,reflect_growslice_alloc_pct,gc_drain_cpu_pct,unmarshal_cpu_pct,encoder_cpu_pct,read_body_cpu_pct,write_cpu_pct,generated_encode_cpu_pct,generated_decode_cpu_pct
+Multi,1,after,PASS,33.13,31.72,0,26.36,0,0,16.34,13.71,11.78,15.47
+Multi,1,before,PASS,29.14,27.22,13.79,25.4,21.57,18.35,21.57,18.35,0,0
+Multi,2,after,PASS,33.34,31.43,0,24.96,0,0,18.28,12.13,11.07,17.75
+Multi,2,before,PASS,28.43,27.46,13.87,23.11,25.4,18.76,26.32,18.76,0,0
+Multi,3,after,PASS,32.51,31.26,0,29.71,0,0,15.24,15.24,13.71,14.48
+Multi,3,before,PASS,28.27,27.84,13.36,23.16,24.39,20.49,24.39,20.49,0,0

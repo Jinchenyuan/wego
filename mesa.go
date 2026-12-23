@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,8 +27,7 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/driver/pgdriver"
-	"go-micro.dev/v5/registry"
-	etcdReg "go-micro.dev/v5/registry/etcd"
+	"go-micro.dev/v5/client"
 )
 
 var log *logger.Logger
@@ -35,6 +36,8 @@ var ErrRuntimeStarted = errors.New("mesa runtime already started")
 var ErrReminderDBNotConfigured = errors.New("reminder db is not configured")
 var ErrReminderNotifierNotConfigured = errors.New("reminder notifier is not configured")
 var ErrEtcdNotConfigured = errors.New("etcd is not configured")
+
+var ErrMicroNotConfigured = errors.New("go-micro transport is not configured")
 
 type RuntimeState string
 
@@ -60,12 +63,14 @@ type HealthStatus struct {
 type stopper interface{ Stop(context.Context) error }
 
 type Mesa struct {
-	opts      options
-	etcdCtl   *etcd.Ctl
-	DB        *bun.DB
-	Redis     *redis.Client
-	Metrics   *telemetry.Registry
-	Telemetry *telemetry.Runtime
+	opts         options
+	etcdCtl      *etcd.Ctl
+	registryCtl  *etcd.Ctl // owned only when registry settings differ
+	DB           *bun.DB
+	Redis        *redis.Client
+	Metrics      *telemetry.Registry
+	Telemetry    *telemetry.Runtime
+	microService *micro.Service
 
 	runtimeMu      sync.RWMutex
 	state          RuntimeState
@@ -130,10 +135,21 @@ func New(opts ...Options) (*Mesa, error) {
 			_ = m.Telemetry.Shutdown(context.Background())
 			return nil, ErrEtcdNotConfigured
 		}
-		reg := etcdReg.NewEtcdRegistry(registry.Addrs(o.EtcdConfig.Endpoints...), etcdReg.Auth(o.EtcdConfig.Username, o.EtcdConfig.Password))
-		m.servers = append(m.servers, micro.NewMicroServer(micro.WithRegistry(reg), micro.WithType(transport.MICRO_SERVER), micro.WithServiceScheme(o.serviceScheme), micro.WithTelemetry(m.Telemetry)))
+		ctl, err := m.rpcController()
+		if err != nil {
+			_ = m.closeResources()
+			_ = m.Telemetry.Shutdown(context.Background())
+			return nil, fmt.Errorf("connect RPC registry: %w", err)
+		}
+		m.microService = micro.NewMicroServer(micro.WithRegistry(ctl.Registry()), micro.WithType(transport.MICRO_SERVER), micro.WithServiceScheme(o.serviceScheme), micro.WithTelemetry(m.Telemetry))
+		m.servers = append(m.servers, m.microService)
 	}
-	m.servers = append(m.servers, o.Servers...)
+	for _, server := range o.Servers {
+		if m.microService == nil {
+			m.microService, _ = server.(*micro.Service)
+		}
+		m.servers = append(m.servers, server)
+	}
 	if err := m.registerDefaultComponents(); err != nil {
 		_ = m.closeResources()
 		_ = m.Telemetry.Shutdown(context.Background())
@@ -141,6 +157,28 @@ func New(opts ...Options) (*Mesa, error) {
 	}
 	SetGlobalMesa(m)
 	return m, nil
+}
+
+// Preserve go-micro's registry-only environment overrides. The common
+// path shares Mesa's existing connection, including its shutdown.
+func (m *Mesa) rpcController() (*etcd.Ctl, error) {
+	cfg := m.opts.EtcdConfig
+	addrs := cfg.Endpoints
+	if addr := os.Getenv("MICRO_REGISTRY_ADDRESS"); addr != "" {
+		addrs = []string{addr}
+	}
+	user, password := os.Getenv("ETCD_USERNAME"), os.Getenv("ETCD_PASSWORD")
+	if user == "" || password == "" {
+		user, password = cfg.Username, cfg.Password
+	}
+	if slices.Equal(addrs, cfg.Endpoints) && user == cfg.Username && password == cfg.Password {
+		return m.etcdCtl, nil
+	}
+	ctl, err := etcd.NewCtl(etcd.ClientConfig{ConnectionType: etcd.ClientNonTLS}, etcd.WithEndpoints(addrs), etcd.WithAuth(user, password))
+	if err == nil {
+		m.registryCtl = ctl
+	}
+	return ctl, err
 }
 
 func (m *Mesa) Run(ctx context.Context) error {
@@ -162,19 +200,25 @@ func (m *Mesa) Run(ctx context.Context) error {
 
 	started := make([]any, 0, len(servers)+len(components))
 	for _, server := range servers {
+		if m.runtimeCtx.Err() != nil {
+			m.rollbackStartup(started)
+			return m.shutdownErr
+		}
 		if err := server.Start(m.runtimeCtx); err != nil {
 			m.runtimeCancel()
-			_ = stopItems(context.Background(), started)
-			m.finishStopped()
+			m.rollbackStartup(started)
 			return fmt.Errorf("start server type %d: %w", server.GetType(), err)
 		}
 		started = append(started, server)
 	}
 	for _, component := range components {
+		if m.runtimeCtx.Err() != nil {
+			m.rollbackStartup(started)
+			return m.shutdownErr
+		}
 		if err := component.Start(m.runtimeCtx); err != nil {
 			m.runtimeCancel()
-			_ = stopItems(context.Background(), started)
-			m.finishStopped()
+			m.rollbackStartup(started)
 			return fmt.Errorf("start component %s: %w", component.Name(), err)
 		}
 		started = append(started, component)
@@ -196,7 +240,12 @@ func (m *Mesa) Shutdown(ctx context.Context) error {
 		m.runtimeMu.Unlock()
 		return err
 	}
-	if m.state == StateStopping {
+	// Run owns rollback while a server or component is starting. Cancel
+	// startup and let Run signal completion after all resources are released.
+	if m.state == StateStarting || m.state == StateStopping {
+		if m.state == StateStarting {
+			m.runtimeCancel()
+		}
 		done := m.shutdownDone
 		m.runtimeMu.Unlock()
 		select {
@@ -233,26 +282,39 @@ func (m *Mesa) Shutdown(ctx context.Context) error {
 func stopItems(ctx context.Context, items []any) error {
 	var result error
 	for _, item := range items {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(result, err)
+		if ctx.Err() != nil {
+			// Micro services have no independent context watcher. Even when
+			// out of time, close each listener and cancel its active requests.
+			if _, ok := item.(*micro.Service); !ok {
+				continue
+			}
 		}
 		if s, ok := item.(stopper); ok {
 			result = errors.Join(result, s.Stop(ctx))
 		}
 	}
+	if err := ctx.Err(); err != nil && !errors.Is(result, err) {
+		return errors.Join(result, err)
+	}
 	return result
 }
 
-func (m *Mesa) finishStopped() {
+func (m *Mesa) rollbackStartup(started []any) {
 	m.runtimeMu.Lock()
-	m.state = StateStopped
-	select {
-	case <-m.shutdownDone:
-	default:
-		close(m.shutdownDone)
-	}
+	m.state = StateStopping
 	m.runtimeMu.Unlock()
-	_ = m.closeResources()
+	ctx := context.Background()
+	err := stopItems(ctx, started)
+	// A proxy may already have initialized the selector before Start ran.
+	if m.microService != nil {
+		err = errors.Join(err, m.microService.Stop(ctx))
+	}
+	err = errors.Join(err, m.closeResources(), m.Telemetry.Shutdown(ctx))
+	m.runtimeMu.Lock()
+	m.shutdownErr = err
+	m.state = StateStopped
+	close(m.shutdownDone)
+	m.runtimeMu.Unlock()
 }
 
 func (m *Mesa) State() RuntimeState { m.runtimeMu.RLock(); defer m.runtimeMu.RUnlock(); return m.state }
@@ -288,6 +350,17 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 		_, err := etcdCtl.Get(checkCtx, "__wego_health__")
 		check("etcd", err)
 	}
+	rpcCount := 0
+	for _, srv := range m.servers {
+		if s, ok := srv.(*micro.Service); ok {
+			rpcCount++
+			key := "rpc"
+			if rpcCount > 1 {
+				key = fmt.Sprintf("rpc.%d", rpcCount)
+			}
+			check(key, s.CheckRegistration(checkCtx))
+		}
+	}
 	return status
 }
 
@@ -321,6 +394,33 @@ func (m *Mesa) GetServerByType(typ transport.NetType) transport.Server {
 	}
 	return nil
 }
+
+// RegisterRemote publishes one generated handler before Run.
+func (m *Mesa) RegisterRemote(handler any) error {
+	if m == nil || m.microService == nil {
+		return ErrMicroNotConfigured
+	}
+	m.runtimeMu.RLock()
+	defer m.runtimeMu.RUnlock()
+	if m.state != StateNew {
+		return ErrRuntimeStarted
+	}
+	return m.microService.RegisterRemote(handler)
+}
+
+// RemoteClient returns the shared client used by generated proxies.
+func (m *Mesa) RemoteClient() (client.Client, error) {
+	if m == nil || m.microService == nil {
+		return nil, ErrMicroNotConfigured
+	}
+	m.runtimeMu.RLock()
+	defer m.runtimeMu.RUnlock()
+	if m.state == StateStopping || m.state == StateStopped {
+		return nil, micro.ErrStopped
+	}
+	return m.microService.RemoteClient()
+}
+
 func (m *Mesa) RegisterComponent(items ...Component) error {
 	m.runtimeMu.Lock()
 	defer m.runtimeMu.Unlock()
@@ -431,6 +531,10 @@ func (m *Mesa) closeResources() error {
 }
 
 func (m *Mesa) closeResourcesLocked() error {
+	if m.registryCtl != nil {
+		m.registryCtl.Close()
+		m.registryCtl = nil
+	}
 	if m.etcdCtl != nil {
 		m.etcdCtl.Close()
 		m.etcdCtl = nil

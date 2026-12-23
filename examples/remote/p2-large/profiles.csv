@@ -1,0 +1,13 @@
+scenario,round,build,status,fetch_alloc_pct,read_all_alloc_pct,grow_slice_alloc_pct,rpc_json_read_body_flat_alloc_pct,gc_drain_cpu_pct,unmarshal_cpu_pct,decoder_cpu_pct,encoder_cpu_pct
+Large,1,before,PASS,39.67,21.86,21.58,0,30.48,0,19.86,10.62
+Large,1,after,PASS,0,33.31,33.18,8.48,28.7,12.78,0,10.37
+Multi,1,before,PASS,22.61,23.8,21.46,0,24.15,0,27.94,22.16
+Multi,1,after,PASS,0,29.4,27.63,7.13,24.2,23.0,0,19.4
+Large,2,after,PASS,0,33.37,33.14,8.66,31.51,8.49,0,12.83
+Large,2,before,PASS,39.19,21.42,21.85,0,26.0,0,20.94,11.34
+Multi,2,after,PASS,0,28.08,28.43,6.96,24.18,23.53,0,19.17
+Multi,2,before,PASS,22.5,22.88,21.07,0,24.03,0,26.36,20.74
+Large,3,before,PASS,39.61,21.65,21.85,0,26.2,0,18.21,11.34
+Large,3,after,PASS,0,33.07,33.74,8.3,28.57,11.0,0,13.63
+Multi,3,before,PASS,22.69,24.25,21.68,0,19.79,0,31.25,21.25
+Multi,3,after,PASS,0,28.51,27.24,6.6,22.9,23.95,0,20.17

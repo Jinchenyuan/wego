@@ -1,0 +1,13 @@
+scenario,build,status,calls,heap_alloc_bytes,open_connections,total_dials,goroutines
+Multi,before,PASS,1000,2601320,1,1,16
+Multi,before,PASS,2000,2634344,1,1,16
+Multi,before,PASS,4000,2652232,1,1,16
+Multi,before,PASS,8000,2658456,1,1,16
+Multi,before,PASS,16000,2653112,1,1,16
+Multi,before,PASS,32000,2726808,1,2,16
+Multi,after,PASS,1000,2660648,1,1,16
+Multi,after,PASS,2000,2679976,1,1,16
+Multi,after,PASS,4000,2688968,1,1,16
+Multi,after,PASS,8000,2698280,1,1,16
+Multi,after,PASS,16000,2701256,1,1,16
+Multi,after,PASS,32000,2710840,1,1,16

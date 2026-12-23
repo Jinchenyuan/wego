@@ -1,0 +1,13 @@
+scenario,round,path,status,errors_408,json_cpu_percent,json_alloc_space_percent
+Simple,1,wego,PASS,0,2.32,4.92
+Simple,1,native,PASS,0,2.57,4.77
+Struct,1,wego,PASS,0,3.85,5.51
+Struct,1,native,PASS,0,2.90,6.12
+Large,1,wego,PASS,0,26.55,60.42
+Large,1,native,PASS,0,26.79,60.51
+Parallel,1,wego,PASS,0,2.24,5.43
+Parallel,1,native,FAIL,1,,
+Parallel,2,native,FAIL,1,,
+Parallel,2,wego,PASS,0,2.76,5.39
+Parallel,3,wego,PASS,0,2.57,4.89
+Parallel,3,native,PASS,0,3.27,4.24
