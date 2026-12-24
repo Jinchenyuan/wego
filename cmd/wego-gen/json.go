@@ -40,7 +40,7 @@ func (c *contract) addJSONFrame(name, field, prefix string, t types.Type) {
 	c.JSONRecords[key] = fields
 	c.JSONShapes[key] = types.TypeString(t.Underlying(), c.Imports.qualifier)
 	c.JSONFrames = append(c.JSONFrames, jsonFrame{
-		Name: c.Name + name, Field: field, Prefix: prefix, Type: key,
+		Name: c.Prefix + name, Field: field, Prefix: prefix, Type: key,
 	})
 }
 

@@ -1,0 +1,87 @@
+P0 wego-pb get 32 150000
+Showing nodes accounting for 419.55MB, 92.32% of 454.44MB total
+Dropped 117 nodes (cum <= 2.27MB)
+Showing top 16 nodes out of 54
+      flat  flat%   sum%        cum   cum%
+   73.51MB 16.18% 16.18%   155.02MB 34.11%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+   51.50MB 11.33% 27.51%    69.01MB 15.18%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+   45.01MB  9.90% 37.41%    45.01MB  9.90%  github.com/Jinchenyuan/wego/rpc/internal/protocol.scanMetadata
+   40.50MB  8.91% 46.33%    46.51MB 10.23%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+   39.50MB  8.69% 55.02%    39.50MB  8.69%  time.newTimer
+   38.50MB  8.47% 63.49%    78.01MB 17.17%  context.WithDeadlineCause
+   22.50MB  4.95% 68.45%    63.01MB 13.86%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+   17.50MB  3.85% 72.30%    17.50MB  3.85%  context.(*cancelCtx).Done
+   17.50MB  3.85% 76.15%    17.50MB  3.85%  context.WithValue
+      16MB  3.52% 79.67%   221.03MB 48.64%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.NewOrdersRemoteRPC.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+   14.50MB  3.19% 82.86%    14.50MB  3.19%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+   11.50MB  2.53% 85.39%    11.50MB  2.53%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+   10.50MB  2.31% 87.70%    10.50MB  2.31%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.(*service).Get
+       9MB  1.98% 89.68%        9MB  1.98%  go.opentelemetry.io/otel/trace.WithAttributes (inline)
+       7MB  1.54% 91.22%    52.01MB 11.45%  github.com/Jinchenyuan/wego/rpc/internal/protocol.DecodeMetadata
+       5MB  1.10% 92.32%    19.50MB  4.29%  github.com/Jinchenyuan/wego.(*Mesa).configureRPC.Metrics.func5
+
+P1 wego-pb get 32 150000
+Showing nodes accounting for 248.52MB, 94.44% of 263.14MB total
+Dropped 131 nodes (cum <= 1.32MB)
+Showing top 16 nodes out of 54
+      flat  flat%   sum%        cum   cum%
+      50MB 19.00% 19.00%    64.51MB 24.51%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+   47.50MB 18.05% 37.06%    77.01MB 29.26%  context.WithDeadlineCause
+   29.50MB 11.21% 48.27%    29.50MB 11.21%  time.newTimer
+   21.50MB  8.17% 56.44%    21.50MB  8.17%  context.(*cancelCtx).Done
+      16MB  6.08% 62.52%    56.01MB 21.28%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+      15MB  5.70% 68.22%       15MB  5.70%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.(*service).Get
+   14.50MB  5.51% 73.73%    14.50MB  5.51%  context.WithValue
+    8.50MB  3.23% 76.96%   125.01MB 47.51%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.NewOrdersRemoteRPC.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+    8.50MB  3.23% 80.19%     8.50MB  3.23%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+    7.50MB  2.85% 83.04%     7.50MB  2.85%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+    6.50MB  2.47% 85.51%     6.50MB  2.47%  google.golang.org/protobuf/internal/impl.consumeStringValidateUTF8
+    5.50MB  2.09% 87.60%       13MB  4.94%  github.com/Jinchenyuan/wego.(*Mesa).configureRPC.Metrics.func5
+       5MB  1.90% 89.50%    69.51MB 26.41%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+       5MB  1.90% 91.40%        5MB  1.90%  github.com/Jinchenyuan/wego/rpc/internal/protocol.DecodeRequestMetadata.func1
+       5MB  1.90% 93.30%    87.51MB 33.25%  github.com/Jinchenyuan/wego/rpc/direct.begin
+       3MB  1.14% 94.44%        3MB  1.14%  sync.(*WaitGroup).Go
+
+P0 wego-1 get 128 150000
+Showing nodes accounting for 473.05MB, 90.38% of 523.38MB total
+Dropped 119 nodes (cum <= 2.62MB)
+Showing top 16 nodes out of 57
+      flat  flat%   sum%        cum   cum%
+   94.01MB 17.96% 17.96%   184.52MB 35.26%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+   60.01MB 11.47% 29.43%    78.01MB 14.90%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+      55MB 10.51% 39.94%    90.01MB 17.20%  context.WithDeadlineCause
+   52.51MB 10.03% 49.97%    52.51MB 10.03%  github.com/Jinchenyuan/wego/rpc/internal/protocol.scanMetadata
+      43MB  8.22% 58.19%    68.51MB 13.09%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+      35MB  6.69% 64.88%       35MB  6.69%  time.newTimer
+   22.50MB  4.30% 69.17%    60.51MB 11.56%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+      18MB  3.44% 72.61%       18MB  3.44%  context.WithValue
+   16.50MB  3.15% 75.77%    16.50MB  3.15%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+   14.50MB  2.77% 78.54%       20MB  3.82%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).acquire
+      14MB  2.68% 81.21%       14MB  2.68%  context.(*cancelCtx).Done
+      12MB  2.29% 83.51%   253.52MB 48.44%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.NewOrdersRemoteRPC.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+   11.50MB  2.20% 85.70%    11.50MB  2.20%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+      10MB  1.91% 87.61%       10MB  1.91%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.(*service).Get
+       8MB  1.53% 89.14%    60.51MB 11.56%  github.com/Jinchenyuan/wego/rpc/internal/protocol.DecodeMetadata
+    6.50MB  1.24% 90.38%     6.50MB  1.24%  go.opentelemetry.io/otel/trace.WithSpanKind (inline)
+
+P1 wego-1 get 128 150000
+Showing nodes accounting for 261.52MB, 92.38% of 283.10MB total
+Dropped 122 nodes (cum <= 1.42MB)
+Showing top 16 nodes out of 70
+      flat  flat%   sum%        cum   cum%
+   56.01MB 19.78% 19.78%    71.51MB 25.26%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+      43MB 15.19% 34.97%    82.51MB 29.14%  context.WithDeadlineCause
+   39.51MB 13.95% 48.93%    39.51MB 13.95%  time.newTimer
+   19.50MB  6.89% 55.82%    62.01MB 21.90%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+   15.50MB  5.48% 61.29%    15.50MB  5.48%  context.WithValue
+   13.50MB  4.77% 66.06%    13.50MB  4.77%  context.(*cancelCtx).Done
+      13MB  4.59% 70.65%       13MB  4.59%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+   12.50MB  4.42% 75.07%    12.50MB  4.42%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.(*service).Get
+   11.50MB  4.06% 79.13%    11.50MB  4.06%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+      11MB  3.89% 83.02%   134.01MB 47.34%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.NewOrdersRemoteRPC.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+    6.50MB  2.30% 85.31%     6.50MB  2.30%  container/list.(*List).insertValue (inline)
+       6MB  2.12% 87.43%    77.51MB 27.38%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+       4MB  1.41% 88.85%    98.01MB 34.62%  github.com/Jinchenyuan/wego/rpc/direct.begin
+    3.50MB  1.24% 90.08%     3.50MB  1.24%  github.com/Jinchenyuan/wego/rpc/internal/protocol.DecodeRequestMetadata.func1
+    3.50MB  1.24% 91.32%    16.50MB  5.83%  github.com/Jinchenyuan/wego.(*Mesa).configureRPC.Metrics.func5
+       3MB  1.06% 92.38%        3MB  1.06%  github.com/Jinchenyuan/wego/rpc/direct.(*config).callOptions

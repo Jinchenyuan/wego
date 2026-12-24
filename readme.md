@@ -1,11 +1,11 @@
 ### Project Overview
-This is a microservices project based on **go-micro**, It is suitable for lightweight mobile apps or small game backends.
+Wego is a microservices framework for lightweight mobile apps and small game backends.
 
 ### Tech Stack
 
 #### Framework
 - API gateway / HTTP handler: **Gin**
-- Microservices framework: **go-micro**
+- RPC transport: **Wego RPC** (native TCP)
 
 #### Drivers
 - Database: **pgx** (PostgreSQL driver)
@@ -16,12 +16,53 @@ This is a microservices project based on **go-micro**, It is suitable for lightw
 - Database: **PostgreSQL**
 - Service discovery & configuration: **etcd**
 
-## Generated service-to-service proxies
+## How Wego RPC works
 
-Define the contract in a Go package shared by the caller and provider. Wego
-generates typed proxies and native go-micro handlers. Each method gets its
-own endpoint, such as `OrdersRemoteHandler.Get`. The go-micro JSON codec
-handles serialization. No protobuf definitions or external generator are required.
+Wego RPC runs unary calls over persistent TCP connections. `wego-gen` turns
+a Go interface into a typed client proxy and server handlers. Each method's
+signature determines whether it uses JSON, Protobuf or raw bytes.
+
+By default, the Mesa client discovers instances through etcd and selects
+one using round robin. It sends a frame containing the request ID, routing
+metadata and payload. Multiple calls can share a connection. The server
+dispatches them concurrently, and the client matches replies by ID even
+when they arrive out of order.
+
+### RPC benchmarks
+
+These historical benchmarks measured order lookup performance over loopback TCP with one service
+instance and `GOMAXPROCS=4`. Each value is the median of six runs. QPS counts
+successful calls per second. p99 is the 99th percentile of call latency.
+
+| Codec | Transport | QPS at 32 callers | p99 (ms) | QPS at 128 callers | p99 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| JSON | go-micro v5.19.1 | 26,249 | 4.280 | 27,129 | 14.365 |
+| JSON | Wego RPC | 119,749 | 0.834 | 127,009 | 2.435 |
+| Protobuf | Kratos v3.0.0 (gRPC) | 98,076 | 1.246 | 104,722 | 2.941 |
+| Protobuf | Wego RPC | 178,426 | 0.591 | 264,712 | 1.508 |
+
+Compare rows within each codec. The archived [JSON benchmark](examples/remote/mesa-compare/README.md)
+used each transport's default pool settings. The [Protobuf benchmark](examples/remote/kratos-compare/p1/README.md)
+used up to two TCP connections for Wego RPC and two gRPC channels for Kratos.
+
+## Wego RPC with Mesa
+
+Wego RPC is the only built-in RPC transport. Configure discovery with
+`wego.WithEtcdConfig` or pass a shared in-memory registry with
+`wego.WithWegoRPCRegistry` for local tests. Mesa opens a TCP listener only
+when you register handlers. An HTTP-only app can run without a registry.
+
+When upgrading, remove transport selection options and regenerate the
+contracts on both peers with the updated `wego-gen`. The generated
+`RegisterOrdersRemote` and `NewOrdersRemote` entry points keep their names.
+See the [Mesa integration guide](rpc/README.md#mesa-integration) and
+[multi-service tests](examples/remote/mesa_rpc_test.go).
+
+### Generate a service proxy
+
+Define the contract in a Go package shared by the caller and provider.
+The default generator creates a Mesa proxy and typed handlers in one file.
+Each method gets an endpoint such as `OrdersRemoteHandler.Get`.
 
 ```go
 //go:generate go run github.com/Jinchenyuan/wego/cmd/wego-gen -type OrdersRemote -service orders
@@ -63,21 +104,18 @@ and regenerate to remove the specializations.
 
 ### Serve and call
 
-Both processes configure their local service and the same etcd cluster. The
-provider's name must match the generated proxy's target. In this example
-`micro` is `github.com/Jinchenyuan/wego/transport/micro` and `clientv3` is
-`go.etcd.io/etcd/client/v3`.
+The provider and caller use the same etcd cluster. The generated contract
+sets the service name. Here `clientv3` is `go.etcd.io/etcd/client/v3`.
 
 ```go
-func newMesa(name string, port int) (*wego.Mesa, error) {
-    return wego.New(
-        wego.WithServiceScheme(micro.ServiceScheme{Name: name, Port: port}),
-        wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{"127.0.0.1:2379"}}),
-    )
+func newMesa() (*wego.Mesa, error) {
+    return wego.New(wego.WithEtcdConfig(clientv3.Config{
+        Endpoints: []string{"127.0.0.1:2379"},
+    }))
 }
 
 func serveOrders(ctx context.Context) error {
-    m, err := newMesa("orders", 9001)
+    m, err := newMesa()
     if err != nil { return err }
     defer m.Shutdown(context.Background())
     if err := RegisterOrdersRemote(m, OrdersService{}); err != nil { return err }
@@ -85,7 +123,7 @@ func serveOrders(ctx context.Context) error {
 }
 
 func serveGateway(ctx context.Context) error {
-    m, err := newMesa("gateway", 9002)
+    m, err := newMesa()
     if err != nil { return err }
     defer m.Shutdown(context.Background())
     orders, err := NewOrdersRemote(m)
@@ -107,75 +145,31 @@ if errors.As(err, &businessErr) {
 }
 ```
 
-Return `remote.NewError(code, message)` for information intended for clients.
-Wego logs unexpected handler errors locally and returns a generic `internal`
-error. Handler cancellation and deadline errors map to `canceled` and
-`deadline_exceeded`. Transport errors pass through. Generated calls disable
-automatic retries. The earlier of the context deadline and go-micro's
-request timeout applies to unary calls, including service discovery.
+Return `remote.NewError(code, message)` for errors callers should see.
+Generated handlers hide unexpected error details. A call shares one timeout
+across discovery, queueing, dialing and I/O. Wego RPC never retries a
+submitted request. Handlers should honor `ctx.Done()`.
 
-Wego limits dialing to the remaining time after node selection. A blocked
-registry lookup can finish in the background. An expired call skips dispatch.
-The Wego JSON codec refreshes the remaining time after dialing and encoding.
-If it is shorter than the connection timeout, the client sends it in
-`Wego-Rpc-Timeout` (nanoseconds). Direct HTTP/1 connections use this deadline
-for both writing and reading, then clear it before reuse. The server uses
-the shorter budget, including dispatch and decoding time. The connection
-timeout still caps longer calls. Upgrade both Wego runtimes for this behavior.
-Existing typed proxies do not need regeneration for this change.
+## Standalone Wego RPC proxies
 
-With the Wego unary JSON client, cancellation during dialing or encoding
-aborts the request before the codec hands the frame to the transport. The
-proxy waits for an encoder already reading arguments to finish, so you can
-reuse slices, maps and pointers after the call returns. A slow custom JSON
-marshaler can delay that return. Requests already handed to the transport
-may still reach the handler.
+Use `-transport wego` for an independent TCP client and server. Register
+the implementation with `RegisterOrdersRemoteRPC` and pass a serial client, a
+multiplexed pool or a service client to `NewOrdersRemoteRPC`.
+For [service discovery](rpc/README.md#service-registration-and-discovery),
+configure a multiplexed server with `direct.WithRegistry`. Use an in-memory
+registry or the native etcd adapter for automatic registration.
+Service clients default to round robin. Use `direct.WithSelector` for
+[other built-in or custom routing policies](rpc/README.md#selectors).
+[Optional unary interceptors](rpc/README.md#unary-interceptors) add admission
+limits, circuit breaking, OpenTelemetry tracing, Prometheus metrics and slow
+call logging. Both proxy types use the same wire protocol and can coexist.
+See the [native RPC guide](rpc/README.md)
+and [runnable JSON, Protobuf and Raw example](examples/rpc/contract_test.go).
 
-Handlers should honor `ctx.Done()`. Network transit can delay expiry, and
-manual cancellation after dispatch does not signal the peer. A timeout does
-not guarantee that a write was rolled back.
-
-### Compatibility and lifecycle
-
-- Use exported, non-generic interfaces with directly declared exported methods.
-  Start each method with `context.Context` and return `error` or `(value, error)`.
-  Use concrete JSON-compatible types. Variadic arguments are unsupported.
-- Arguments use positional JSON fields (`arg0`, `arg1`, ...). Renaming parameters
-  is safe. Changing their order or types, the interface name, or a method name
-  can break existing clients. Prefer request structs for evolving contracts.
-- Register handlers before `Run`. Mesa owns startup and shutdown. Standalone
-  micro transport users must call `Stop`. Wego configures go-micro explicitly
-  without parsing application flags.
-- Each service gets a UUID by default. Set `micro.ServiceScheme.InstanceID`
-  for a stable ID. Keep it unique across live instances of the same service.
-  Use named fields in `ServiceScheme` literals.
-- Mesa shares its etcd client with the RPC registry. If `MICRO_REGISTRY_ADDRESS`
-  or the pair `ETCD_USERNAME` and `ETCD_PASSWORD` selects a different registry
-  configuration, Mesa opens and closes a separate client. The caller retains
-  ownership of registries passed to `micro.WithRegistry`.
-- When the micro service starts stopping, cached clients and generated
-  proxies reject new calls with `micro.ErrStopped`. Deregistration, active
-  unary handlers and outgoing calls share the shutdown deadline. Wego
-  closes the client's connections, including idle pooled sockets. Finish
-  streams before shutdown if they need to send a final message.
-- On expiry Wego closes the listener, cancels handler contexts and returns
-  the context error. A blocked registry, dial or custom connection close
-  may finish later. Late connections are closed before use. An unreleased
-  etcd lease can remain visible until expiry.
-- Direct HTTP/1 RPC clients reuse a request buffer and preallocate fixed-length
-  responses up to 1 MiB. Larger messages remain supported. TLS and proxied
-  connections use go-micro's transport. See the [client transport measurements](examples/remote/p3-transport/README.md).
-- After an empty discovery lookup, go-micro v5.19.1 can take about five
-  seconds to discover a newly registered provider. Check provider readiness
-  separately before sending writes.
-- Migration from the MVP requires regenerating and upgrading both sides together.
-  Replace `RegisterOrdersRemote(m.Remote, impl)` with `RegisterOrdersRemote(m, impl)`
-  and replace the old two-step client creation with `NewOrdersRemote(m)`.
-  The shared `RemoteHandler.Call` endpoint is removed.
-
-See [the Orders example](examples/remote). Run `go test ./examples/remote`
-for the memory registry integration. To include a dedicated local etcd
-instance, run `WEGO_TEST_ETCD=127.0.0.1:2379 go test -count=1 ./examples/remote`.
+```sh
+go run ./cmd/wego-gen -dir ./examples/remote -type OrdersRemote -service orders -transport wego
+go test ./examples/rpc
+```
 
 ## Reminder MVP
 
@@ -530,11 +524,9 @@ go get github.com/Jinchenyuan/wego@main
 
 When the default HTTP server is enabled with `WithHttpPort`, it exposes `GET /livez` and `GET /readyz`. The same status is available through `mesa.Liveness()` and `mesa.Readiness(ctx)`.
 
-Readiness checks each local RPC instance against its registry using the
-advertised name, version, instance ID and address. The checks appear as
-`rpc`, `rpc.2`, etc. in server order and share the one-second readiness
-budget. If registration fails or a node disappears, `/readyz` returns 503
-until the instance is visible again. Liveness is independent of registration.
+The `rpc` readiness check covers every service on the shared listener.
+With etcd it verifies the stored values and lease ownership. Client-only
+instances have no registration check. Liveness is independent of registration.
 
 ```go
 mesa, err := wego.New(wego.WithHttpPort(8080))
@@ -609,7 +601,7 @@ client errors, server errors, and requests slower than one second. Configure
 
 Tracing is configured per Mesa instance and is disabled by default. When
 enabled, Wego exports spans through OTLP gRPC and automatically instruments the
-HTTP server, go-micro handlers/clients, PostgreSQL, Redis, Pub/Sub, and
+HTTP server, Wego RPC handlers and clients, PostgreSQL, Redis, Pub/Sub, and
 Reminder delivery. W3C trace context is propagated through HTTP headers and
 Pub/Sub message headers.
 
@@ -672,8 +664,7 @@ Import packages to your .go files.
 "github.com/Jinchenyuan/wego"
 "github.com/Jinchenyuan/wego/logger"
 "github.com/Jinchenyuan/wego/middleware"
-"github.com/Jinchenyuan/wego/transport"
-"github.com/Jinchenyuan/wego/transport/micro"
+clientv3 "go.etcd.io/etcd/client/v3"
 ```
 Run a mesa instance with your configuration.
 
@@ -717,9 +708,6 @@ ginhandler.SetAuthMiddleware(middleware.AuthMiddleware("account", func(id string
 }, cfg.Http.ExcludeAuthPaths...))
 
 ginhandler.Registry()
-
-ms := m.GetServerByType(transport.MICRO_SERVER).(*micro.Service)
-ms.NewServiceClients(serviceclient.Registry)
 
 if err := m.Run(context.Background()); err != nil {
 	fmt.Printf("failed to run mesa: %v\n", err)

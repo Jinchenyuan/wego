@@ -56,27 +56,27 @@ if !r.Match("}") {return false}
 var _ {{$shape}} = {{$type}}{}
 {{end}}
 {{range $type,$fields := .JSONRecords}}
-func _{{$.Name}}Encode{{$type}}(w *_wegoRemote.JSONWriter, x *{{$type}}) bool {
+func _{{$.Prefix}}Encode{{$type}}(w *_wegoCodec.JSONWriter, x *{{$type}}) bool {
 	{{template "encodeFields" $fields}}
 	return true
 }
-func _{{$.Name}}Decode{{$type}}(r *_wegoRemote.JSONReader, x *{{$type}}) bool {
+func _{{$.Prefix}}Decode{{$type}}(r *_wegoCodec.JSONReader, x *{{$type}}) bool {
 	{{template "decodeFields" $fields}}
 	return true
 }
 {{end}}
 {{range .JSONFrames}}
-func (m *{{.Name}}) WegoEncodeJSON(w *_wegoRemote.JSONWriter) bool {
+func (m *{{.Name}}) WegoEncodeJSON(w *_wegoCodec.JSONWriter) bool {
 	if m == nil {{if eq .Field "Result"}}|| m.Error != nil{{end}} {return false}
 	w.Raw({{quote .Prefix}})
-	if !_{{$.Name}}Encode{{.Type}}(w,&m.{{.Field}}) {return false}
+	if !_{{$.Prefix}}Encode{{.Type}}(w,&m.{{.Field}}) {return false}
 	w.Raw("}")
 	return true
 }
-func (m *{{.Name}}) WegoDecodeJSON(r _wegoRemote.JSONReader) bool {
+func (m *{{.Name}}) WegoDecodeJSON(r _wegoCodec.JSONReader) bool {
 	if m==nil || !r.Match({{quote .Prefix}}) {return false}
 	var value {{.Type}}
-	if !_{{$.Name}}Decode{{.Type}}(&r,&value) || !r.Match("}") || (len(r)!=0 && string(r)!="\n") {return false}
+	if !_{{$.Prefix}}Decode{{.Type}}(&r,&value) || !r.Match("}") || (len(r)!=0 && string(r)!="\n") {return false}
 	m.{{.Field}}=value
 	return true
 }

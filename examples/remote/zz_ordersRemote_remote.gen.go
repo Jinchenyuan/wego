@@ -4,7 +4,8 @@ package remoteexample
 import (
 	_wegoContext "context"
 	_wegoRemote "github.com/Jinchenyuan/wego/remote"
-	_wegoClient "go-micro.dev/v5/client"
+	_wegoRPC "github.com/Jinchenyuan/wego/rpc"
+	_wegoCodec "github.com/Jinchenyuan/wego/rpc/codec"
 )
 
 type OrdersRemotePreviewRequest struct {
@@ -12,8 +13,8 @@ type OrdersRemotePreviewRequest struct {
 }
 
 type OrdersRemotePreviewResponse struct {
-	Result Order              `json:"result"`
-	Error  *_wegoRemote.Error `json:"error,omitempty"`
+	Result Order           `json:"result"`
+	Error  *_wegoRPC.Error `json:"error,omitempty"`
 }
 
 type OrdersRemoteGetRequest struct {
@@ -21,8 +22,8 @@ type OrdersRemoteGetRequest struct {
 }
 
 type OrdersRemoteGetResponse struct {
-	Result Order              `json:"result"`
-	Error  *_wegoRemote.Error `json:"error,omitempty"`
+	Result Order           `json:"result"`
+	Error  *_wegoRPC.Error `json:"error,omitempty"`
 }
 
 type OrdersRemoteCancelRequest struct {
@@ -30,78 +31,89 @@ type OrdersRemoteCancelRequest struct {
 }
 
 type OrdersRemoteCancelResponse struct {
-	Error *_wegoRemote.Error `json:"error,omitempty"`
+	Error *_wegoRPC.Error `json:"error,omitempty"`
 }
 
-// OrdersRemoteHandler adapts OrdersRemote to the go-micro server.
-type OrdersRemoteHandler struct{ impl OrdersRemote }
+// RPCError reports the application result to unary interceptors.
+func (r *OrdersRemotePreviewResponse) RPCError() *_wegoRPC.Error {
+	return r.Error
+}
 
-func RegisterOrdersRemote(registrar _wegoRemote.Registrar, impl OrdersRemote) error {
-	if _wegoRemote.IsNil(registrar) || _wegoRemote.IsNil(impl) {
-		return _wegoRemote.ErrInvalidHandler
+// RPCError reports the application result to unary interceptors.
+func (r *OrdersRemoteGetResponse) RPCError() *_wegoRPC.Error {
+	return r.Error
+}
+
+// RPCError reports the application result to unary interceptors.
+func (r *OrdersRemoteCancelResponse) RPCError() *_wegoRPC.Error {
+	return r.Error
+}
+
+// RegisterOrdersRemote installs every method of OrdersRemote as one Wego RPC contract.
+func RegisterOrdersRemote(registrar _wegoRPC.Registrar, impl OrdersRemote) error {
+	if _wegoRPC.IsNil(registrar) || _wegoRPC.IsNil(impl) {
+		return _wegoRPC.ErrInvalidHandler
 	}
-	return registrar.RegisterRemote(&OrdersRemoteHandler{impl: impl})
+	return registrar.RegisterRPC("orders",
+		_wegoRPC.NewMethod("OrdersRemoteHandler.Preview", _wegoCodec.JSON,
+			func(ctx _wegoContext.Context, req *OrdersRemotePreviewRequest) (*OrdersRemotePreviewResponse, error) {
+				result, err := impl.Preview(ctx, req.Arg0)
+				if err != nil {
+					return &OrdersRemotePreviewResponse{Error: _wegoRPC.FromError(err)}, nil
+				}
+				return &OrdersRemotePreviewResponse{Result: result}, nil
+			}),
+		_wegoRPC.NewMethod("OrdersRemoteHandler.Get", _wegoCodec.JSON,
+			func(ctx _wegoContext.Context, req *OrdersRemoteGetRequest) (*OrdersRemoteGetResponse, error) {
+				result, err := impl.Get(ctx, req.Arg0)
+				if err != nil {
+					return &OrdersRemoteGetResponse{Error: _wegoRPC.FromError(err)}, nil
+				}
+				return &OrdersRemoteGetResponse{Result: result}, nil
+			}),
+		_wegoRPC.NewMethod("OrdersRemoteHandler.Cancel", _wegoCodec.JSON,
+			func(ctx _wegoContext.Context, req *OrdersRemoteCancelRequest) (*OrdersRemoteCancelResponse, error) {
+				err := impl.Cancel(ctx, req.Arg0)
+				if err != nil {
+					return &OrdersRemoteCancelResponse{Error: _wegoRPC.FromError(err)}, nil
+				}
+				return &OrdersRemoteCancelResponse{}, nil
+			}),
+	)
 }
 
-func (h *OrdersRemoteHandler) Preview(ctx _wegoContext.Context, req *OrdersRemotePreviewRequest, rsp *OrdersRemotePreviewResponse) error {
-	result, err := h.impl.Preview(ctx, req.Arg0)
-	if err != nil {
-		rsp.Error = _wegoRemote.HandlerError(ctx, "OrdersRemoteHandler.Preview", err)
-		return nil
-	}
-	rsp.Result = result
-	return nil
+type _OrdersRemoteProxy struct {
+	callPreview _wegoRPC.UnaryCall
+	callGet     _wegoRPC.UnaryCall
+	callCancel  _wegoRPC.UnaryCall
 }
-
-func (h *OrdersRemoteHandler) Get(ctx _wegoContext.Context, req *OrdersRemoteGetRequest, rsp *OrdersRemoteGetResponse) error {
-	result, err := h.impl.Get(ctx, req.Arg0)
-	if err != nil {
-		rsp.Error = _wegoRemote.HandlerError(ctx, "OrdersRemoteHandler.Get", err)
-		return nil
-	}
-	rsp.Result = result
-	return nil
-}
-
-func (h *OrdersRemoteHandler) Cancel(ctx _wegoContext.Context, req *OrdersRemoteCancelRequest, rsp *OrdersRemoteCancelResponse) error {
-	err := h.impl.Cancel(ctx, req.Arg0)
-	if err != nil {
-		rsp.Error = _wegoRemote.HandlerError(ctx, "OrdersRemoteHandler.Cancel", err)
-		return nil
-	}
-
-	return nil
-}
-
-type _OrdersRemoteProxy struct{ client _wegoClient.Client }
 
 var _ OrdersRemote = (*_OrdersRemoteProxy)(nil)
 
-// NewOrdersRemote creates a reusable proxy for orders.
-func NewOrdersRemote(provider _wegoRemote.ClientProvider) (OrdersRemote, error) {
-	if _wegoRemote.IsNil(provider) {
-		return nil, _wegoRemote.ErrInvalidClient
+// NewOrdersRemote binds OrdersRemote to the provider's shared Wego RPC client.
+func NewOrdersRemote(provider _wegoRemote.ClientProvider, opts ..._wegoRPC.CallOption) (OrdersRemote, error) {
+	if _wegoRPC.IsNil(provider) {
+		return nil, _wegoRPC.ErrInvalidClient
 	}
-	c, err := provider.RemoteClient()
+	client, err := provider.RPCClient()
 	if err != nil {
 		return nil, err
 	}
-	if _wegoRemote.IsNil(c) {
-		return nil, _wegoRemote.ErrInvalidClient
+	if _wegoRPC.IsNil(client) {
+		return nil, _wegoRPC.ErrInvalidClient
 	}
-	return &_OrdersRemoteProxy{client: c}, nil
+	return &_OrdersRemoteProxy{
+		callPreview: _wegoRPC.Bind(client, "orders", "OrdersRemoteHandler.Preview", _wegoCodec.JSON, opts...),
+		callGet:     _wegoRPC.Bind(client, "orders", "OrdersRemoteHandler.Get", _wegoCodec.JSON, opts...),
+		callCancel:  _wegoRPC.Bind(client, "orders", "OrdersRemoteHandler.Cancel", _wegoCodec.JSON, opts...),
+	}, nil
 }
 
 func (p *_OrdersRemoteProxy) Preview(ctx _wegoContext.Context, arg0 Order) (Order, error) {
 	var zero Order
-	if err := ctx.Err(); err != nil {
-		return zero, err
-	}
-	req := p.client.NewRequest("orders", "OrdersRemoteHandler.Preview",
-		&OrdersRemotePreviewRequest{Arg0: arg0},
-		_wegoClient.WithContentType("application/json"))
+	req := &OrdersRemotePreviewRequest{Arg0: arg0}
 	var rsp OrdersRemotePreviewResponse
-	if err := p.client.Call(ctx, req, &rsp, _wegoClient.WithRetries(0)); err != nil {
+	if err := p.callPreview(ctx, req, &rsp); err != nil {
 		return zero, err
 	}
 	if rsp.Error != nil {
@@ -112,14 +124,9 @@ func (p *_OrdersRemoteProxy) Preview(ctx _wegoContext.Context, arg0 Order) (Orde
 
 func (p *_OrdersRemoteProxy) Get(ctx _wegoContext.Context, arg0 string) (Order, error) {
 	var zero Order
-	if err := ctx.Err(); err != nil {
-		return zero, err
-	}
-	req := p.client.NewRequest("orders", "OrdersRemoteHandler.Get",
-		&OrdersRemoteGetRequest{Arg0: arg0},
-		_wegoClient.WithContentType("application/json"))
+	req := &OrdersRemoteGetRequest{Arg0: arg0}
 	var rsp OrdersRemoteGetResponse
-	if err := p.client.Call(ctx, req, &rsp, _wegoClient.WithRetries(0)); err != nil {
+	if err := p.callGet(ctx, req, &rsp); err != nil {
 		return zero, err
 	}
 	if rsp.Error != nil {
@@ -129,15 +136,9 @@ func (p *_OrdersRemoteProxy) Get(ctx _wegoContext.Context, arg0 string) (Order, 
 }
 
 func (p *_OrdersRemoteProxy) Cancel(ctx _wegoContext.Context, arg0 string) error {
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	req := p.client.NewRequest("orders", "OrdersRemoteHandler.Cancel",
-		&OrdersRemoteCancelRequest{Arg0: arg0},
-		_wegoClient.WithContentType("application/json"))
+	req := &OrdersRemoteCancelRequest{Arg0: arg0}
 	var rsp OrdersRemoteCancelResponse
-	if err := p.client.Call(ctx, req, &rsp, _wegoClient.WithRetries(0)); err != nil {
+	if err := p.callCancel(ctx, req, &rsp); err != nil {
 		return err
 	}
 	if rsp.Error != nil {

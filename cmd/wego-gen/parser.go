@@ -16,6 +16,8 @@ import (
 
 type contract struct {
 	Package, Name, Service string
+	Prefix                 string
+	Mesa                   bool
 	Imports                imports
 	Methods                []method
 	JSONFrames             []jsonFrame
@@ -24,18 +26,24 @@ type contract struct {
 }
 
 type method struct {
-	Name   string
-	Args   []string
-	Result string
+	Name        string
+	Args        []string
+	Result      string
+	Codec       string
+	ProtoResult string
 }
 
-func parseContract(dir, name, service string, fastJSON bool) (contract, error) {
-	c := contract{Name: name, Service: service, Imports: imports{
-		"context":                            "_wegoContext",
-		"go-micro.dev/v5/client":             "_wegoClient",
-		"github.com/Jinchenyuan/wego/remote": "_wegoRemote",
-	}}
-	if fastJSON {
+func parseContract(dir, name, service string, opts genOptions) (contract, error) {
+	c := contract{Name: name, Service: service, Prefix: name, Imports: imports{"context": "_wegoContext"}}
+	c.Imports["github.com/Jinchenyuan/wego/rpc"] = "_wegoRPC"
+	c.Imports["github.com/Jinchenyuan/wego/rpc/codec"] = "_wegoCodec"
+	if opts.transport == "wego" {
+		c.Prefix += "RPC"
+	} else {
+		c.Mesa = true
+		c.Imports["github.com/Jinchenyuan/wego/remote"] = "_wegoRemote"
+	}
+	if opts.fastJSON {
 		c.JSONRecords = make(map[string][]jsonField)
 		c.JSONShapes = make(map[string]string)
 	}
@@ -117,12 +125,12 @@ func parseContract(dir, name, service string, fastJSON bool) (contract, error) {
 		if !ok {
 			return c, fmt.Errorf("cannot resolve method %s", id.Name)
 		}
-		m, err := c.parseMethod(fn)
+		m, err := c.parseMethod(fn, opts)
 		if err != nil {
 			return c, fmt.Errorf("method %s: %w", id.Name, err)
 		}
 		c.Methods = append(c.Methods, m)
-		if fastJSON {
+		if opts.fastJSON && m.Codec == "JSON" {
 			sig := fn.Signature()
 			if len(m.Args) == 1 {
 				c.addJSONFrame(m.Name+"Request", "Arg0", `{"arg0":`, sig.Params().At(1).Type())
@@ -135,8 +143,8 @@ func parseContract(dir, name, service string, fastJSON bool) (contract, error) {
 	return c, nil
 }
 
-func (c contract) parseMethod(fn *types.Func) (method, error) {
-	m := method{Name: fn.Name()}
+func (c contract) parseMethod(fn *types.Func, opts genOptions) (method, error) {
+	m := method{Name: fn.Name(), Codec: "JSON"}
 	sig := fn.Signature()
 	p, r := sig.Params(), sig.Results()
 	if sig.Variadic() {
@@ -148,16 +156,19 @@ func (c contract) parseMethod(fn *types.Func) (method, error) {
 	if r.Len() < 1 || r.Len() > 2 || !types.Identical(r.At(r.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
 		return m, errors.New("expected error or (value, error)")
 	}
+	if err := c.selectCodec(&m, sig, opts.codec); err != nil {
+		return m, err
+	}
 	for i := 1; i < p.Len(); i++ {
 		t := p.At(i).Type()
-		if !jsonType(t) {
+		if m.Codec == "JSON" && !jsonType(t) {
 			return m, fmt.Errorf("unsupported argument %s", t)
 		}
 		m.Args = append(m.Args, types.TypeString(t, c.Imports.qualifier))
 	}
 	if r.Len() == 2 {
 		t := r.At(0).Type()
-		if !jsonType(t) {
+		if m.Codec == "JSON" && !jsonType(t) {
 			return m, fmt.Errorf("unsupported result %s", t)
 		}
 		m.Result = types.TypeString(t, c.Imports.qualifier)

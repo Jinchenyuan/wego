@@ -39,10 +39,6 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	r := &Runtime{propagator: propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{}, propagation.Baggage{},
 	)}
-	// go-micro's built-in wrapper reads the process propagator. The W3C
-	// propagator is process-wide by definition and is safe to share between
-	// Mesa instances; providers themselves remain instance-local.
-	otel.SetTextMapPropagator(r.propagator)
 	if !cfg.Enabled {
 		r.tracer = otel.Tracer("wego")
 		return r, nil

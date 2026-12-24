@@ -35,10 +35,17 @@ func checkOrders(t *testing.T, workers, total int, duration time.Duration) {
 	t.Helper()
 	impl := &checkedOrders{counts: make([]atomic.Int64, workers)}
 	orders := wegoOrders(t, impl)
+	checkDispatch(t, impl, func(int) OrdersRemote { return orders }, total, duration)
+}
+
+func checkDispatch(t *testing.T, impl *checkedOrders, clientFor func(int) OrdersRemote, total int, duration time.Duration) {
+	t.Helper()
+	workers := len(impl.counts)
 	start := time.Now()
 	end := start.Add(duration)
 	var wg sync.WaitGroup
 	for worker := range workers {
+		orders := clientFor(worker)
 		wg.Go(func() {
 			for n := worker; n < total || (duration > 0 && time.Now().Before(end)); n += workers {
 				id := strconv.Itoa(n)
@@ -74,16 +81,20 @@ func TestOrdersStress(t *testing.T) {
 	if os.Getenv("WEGO_RPC_STRESS") != "1" {
 		t.Skip("set WEGO_RPC_STRESS=1 for the full RPC stability suite")
 	}
+	stressMatrix(t, checkOrders)
+}
+
+func stressMatrix(t *testing.T, check func(*testing.T, int, int, time.Duration)) {
 	for _, tc := range []struct{ workers, calls int }{
 		{1, 10_000}, {4, 100_000}, {16, 100_000}, {32, 100_000}, {64, 1_000_000},
 	} {
 		t.Run(strconv.Itoa(tc.workers), func(t *testing.T) {
-			checkOrders(t, tc.workers, tc.calls, 0)
+			check(t, tc.workers, tc.calls, 0)
 		})
 	}
 	for round := range 3 {
 		t.Run(fmt.Sprintf("sustained%d", round+1), func(t *testing.T) {
-			checkOrders(t, 4, 0, time.Minute)
+			check(t, 4, 0, time.Minute)
 		})
 	}
 }

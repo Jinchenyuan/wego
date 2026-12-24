@@ -1,16 +1,18 @@
 # P2 第一项　合并小报文 HTTP/1 响应写入
 
+> 本文记录迁移前的测试。旧版适配器及其专用脚本见提交 `caea317`。当前用法见 [Wego RPC 指南](../../../rpc/README.md)。
+
 此报告保留第一项完成时的结果。当前代码还包含[第二项大报文优化](../p2-large/README.md)，下方的 overlay 仅切换 HTTP/1 写入逻辑。
 
 2026-12-23 在本机回环上对照 P1 的 Wego 和本次改动。六轮中，Simple 耗时中位数下降 40.7%，四并发吞吐提高 96.4%，两个场景的 p99 和每次分配均下降。保留本轮改动。
 
 ## 改动与边界
 
-go-micro v5.19.1 的 `httpTransportSocket.sendHTTP1` 将 `http.Response.Write` 的输出直接交给连接。状态行和多个响应头会拆成许多次写入。[服务端适配器](../../../transport/micro/rpc_http.go) 用 `transport.NetListener` 包装连接，等 go-micro 接管 HTTP/1 连接并成功读取首条消息后，再启用每连接 1 KiB 的写缓冲。每次发送都在同一把锁内写完整帧并刷新，较大的响应可以多次写出。写入或刷新失败时关闭连接，避免把残留数据带到下次调用。客户端、报文格式、元数据、超时和重试策略保持原样。
+go-micro v5.19.1 的 `httpTransportSocket.sendHTTP1` 将 `http.Response.Write` 的输出直接交给连接。状态行和多个响应头会拆成许多次写入。服务端适配器（`transport/micro/rpc_http.go`） 用 `transport.NetListener` 包装连接，等 go-micro 接管 HTTP/1 连接并成功读取首条消息后，再启用每连接 1 KiB 的写缓冲。每次发送都在同一把锁内写完整帧并刷新，较大的响应可以多次写出。写入或刷新失败时关闭连接，避免把残留数据带到下次调用。客户端、报文格式、元数据、超时和重试策略保持原样。
 
 - 仅处理内置明文 HTTP 单端口监听。TLS、自定义传输、显式监听选项和端口范围沿用原监听逻辑。原生 HTTP/2 在接收时设置 `:path`，继续自行刷新。
 - go-micro 的 Socket 只暴露远端地址。每个监听器单独记录连接，无法唯一匹配时直接走原写入路径。关闭时按连接实例移除记录。
-- 升级 go-micro 时需复核首次接收先于发送、HTTP/1 连接接管时机和 HTTP/2 的 `:path` 标记。若上游已合并写入，可将 [rpcTransport.Listen](../../../transport/micro/rpc.go) 中的 `listenRPC(t.Transport, addr, opts...)` 恢复为 `t.Transport.Listen(addr, opts...)`，保留之前的 ID、超时与启动回滚处理。
+- 升级 go-micro 时需复核首次接收先于发送、HTTP/1 连接接管时机和 HTTP/2 的 `:path` 标记。若上游已合并写入，可将 rpcTransport.Listen（`transport/micro/rpc.go`） 中的 `listenRPC(t.Transport, addr, opts...)` 恢复为 `t.Transport.Listen(addr, opts...)`，保留之前的 ID、超时与启动回滚处理。
 
 ## 实测结果
 
@@ -56,7 +58,7 @@ Go 1.27.1，linux/amd64，Intel Core i7-12700F 虚拟机，GOMAXPROCS=4，内存
 
 ## 稳定性验证
 
-[传输层测试](../../../transport/micro/rpc_http_test.go)覆盖同一连接并发发送、跨缓冲区响应、HTTP/2、TLS 配置、端口范围、自定义传输和监听器、同一远端地址的多连接及刷新失败。全仓普通测试、竞态检测、`go vet`、40 轮关键用例竞态检查、隔离 etcd 的服务发现与恢复测试均通过。
+传输层测试（`transport/micro/rpc_http_test.go`）覆盖同一连接并发发送、跨缓冲区响应、HTTP/2、TLS 配置、端口范围、自定义传输和监听器、同一远端地址的多连接及刷新失败。全仓普通测试、竞态检测、`go vet`、40 轮关键用例竞态检查、隔离 etcd 的服务发现与恢复测试均通过。
 
 `TestOrdersStress` 八组全部通过，耗时 211.95 秒，共 8,720,887 次调用，未出现意外 408、服务未发现或分发校验失败。1、4、16、32 并发合计 310,000 次，64 并发 1,000,000 次。随后三轮四并发各持续 60 秒，分别完成 2,648,867、2,455,983、2,306,037 次调用，GC 后存活堆为 2.74、2.74、2.71 MiB。部分回归检查与压测同时运行，吞吐对照采用上面的独立基准。
 

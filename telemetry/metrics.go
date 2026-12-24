@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ type Registry struct {
 	mu           sync.Mutex
 	counters     map[string]float64
 	httpRequests map[httpRequestKey]httpRequestValues
+	rpc          map[rpcRoute]*rpcSeries
 }
 
 type httpRequestKey struct {
@@ -91,8 +93,12 @@ func (r *Registry) Handler() http.Handler {
 		for key := range r.httpRequests {
 			httpSnapshot[key] = r.httpRequests[key]
 		}
+		rpcSnapshot := make(map[rpcRoute]rpcSeries, len(r.rpc))
+		for key, series := range r.rpc {
+			rpcSnapshot[key] = rpcSeries{inFlight: series.inFlight, outcomes: maps.Clone(series.outcomes)}
+		}
 		r.mu.Unlock()
-
+		addRPCMetrics(snapshot, rpcSnapshot)
 		for key, values := range httpSnapshot {
 			labels := `method="` + escapeLabelValue(key.method) + `",route="` + escapeLabelValue(key.route) + `",status="` + escapeLabelValue(key.status) + `"`
 			snapshot["wego_http_server_requests_total{"+labels+"}"] += values.requests

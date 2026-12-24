@@ -1,0 +1,79 @@
+{{range .Methods}}{{if eq .Codec "JSON"}}
+// RPCError reports the application result to unary interceptors.
+func (r *{{$.Prefix}}{{.Name}}Response) RPCError() *_wegoRPC.Error {
+    return r.Error
+}
+{{end}}{{end}}
+// Register{{.Prefix}} installs every method of {{.Name}} as one Wego RPC contract.
+func Register{{.Prefix}}(registrar _wegoRPC.Registrar, impl {{.Name}}) error {
+    if _wegoRPC.IsNil(registrar) || _wegoRPC.IsNil(impl) {
+        return _wegoRPC.ErrInvalidHandler
+    }
+    return registrar.RegisterRPC({{quote .Service}},
+    {{- range .Methods}}
+        _wegoRPC.NewMethod("{{$.Name}}Handler.{{.Name}}", _wegoCodec.{{.Codec}},
+        {{- if eq .Codec "JSON"}}
+            func(ctx _wegoContext.Context,req *{{$.Prefix}}{{.Name}}Request)(*{{$.Prefix}}{{.Name}}Response,error){
+                {{if .Result}}result,{{end}}err:=impl.{{.Name}}(ctx{{range $i,$_:=.Args}},req.Arg{{$i}}{{end}})
+                if err!=nil{return &{{$.Prefix}}{{.Name}}Response{Error:_wegoRPC.FromError(err)},nil}
+                return &{{$.Prefix}}{{.Name}}Response{ {{if .Result}}Result:result,{{end}} },nil
+            }),
+        {{- else if eq .Codec "Raw"}}
+            func(ctx _wegoContext.Context,req *[]byte)(*[]byte,error){
+                result,err:=impl.{{.Name}}(ctx,*req)
+                if err!=nil{return nil,_wegoRPC.FromError(err)}
+                return &result,nil
+            }),
+        {{- else}}
+            func(ctx _wegoContext.Context,req {{index .Args 0}})({{.Result}},error){
+                result,err:=impl.{{.Name}}(ctx,req)
+                if err!=nil{return nil,_wegoRPC.FromError(err)}
+                return result,nil
+            }),
+        {{- end}}
+    {{- end}}
+    )
+}
+
+type _{{.Prefix}}Proxy struct {
+    {{range .Methods}}call{{.Name}} {{if .ProtoResult}}func(_wegoContext.Context, any) ({{.Result}}, error){{else}}_wegoRPC.UnaryCall{{end}}
+    {{end}}
+}
+
+var _ {{.Name}} = (*_{{.Prefix}}Proxy)(nil)
+
+{{if .Mesa -}}
+// New{{.Prefix}} binds {{.Name}} to the provider's shared Wego RPC client.
+func New{{.Prefix}}(provider _wegoRemote.ClientProvider,opts ..._wegoRPC.CallOption)({{.Name}},error){
+    if _wegoRPC.IsNil(provider){return nil,_wegoRPC.ErrInvalidClient}
+    client,err:=provider.RPCClient()
+    if err!=nil{return nil,err}
+{{else -}}
+// New{{.Prefix}} binds {{.Name}} to a caller-owned Wego RPC client.
+func New{{.Prefix}}(client _wegoRPC.Client,opts ..._wegoRPC.CallOption)({{.Name}},error){
+{{end -}}
+    if _wegoRPC.IsNil(client){return nil,_wegoRPC.ErrInvalidClient}
+    return &_{{.Prefix}}Proxy{
+        {{range .Methods}}call{{.Name}}:{{if .ProtoResult}}_wegoRPC.BindProtobuf[{{.ProtoResult}}](client,{{quote $.Service}},"{{$.Name}}Handler.{{.Name}}",opts...){{else}}_wegoRPC.Bind(client,{{quote $.Service}},"{{$.Name}}Handler.{{.Name}}",_wegoCodec.{{.Codec}},opts...){{end}},
+        {{end}}
+    },nil
+}
+
+{{range .Methods}}
+func (p *_{{$.Prefix}}Proxy) {{.Name}}(ctx _wegoContext.Context{{range $i,$type:=.Args}},arg{{$i}} {{$type}}{{end}}) {{if .Result}}({{.Result}},error){{else}}error{{end}} {
+    {{- if eq .Codec "JSON"}}
+    {{if .Result}}var zero {{.Result}}
+    {{end}}req:=&{{$.Prefix}}{{.Name}}Request{ {{range $i,$_:=.Args}}Arg{{$i}}:arg{{$i}},{{end}} }
+    var rsp {{$.Prefix}}{{.Name}}Response
+    if err:=p.call{{.Name}}(ctx,req,&rsp);err!=nil{return {{if .Result}}zero,{{end}}err}
+    if rsp.Error!=nil{return {{if .Result}}zero,{{end}}rsp.Error}
+    return {{if .Result}}rsp.Result,{{end}}nil
+    {{- else if eq .Codec "Raw"}}
+    var rsp []byte
+    if err:=p.call{{.Name}}(ctx,arg0,&rsp);err!=nil{return nil,err}
+    return rsp,nil
+    {{- else}}
+    return p.call{{.Name}}(ctx,arg0)
+    {{- end}}
+}
+{{end}}

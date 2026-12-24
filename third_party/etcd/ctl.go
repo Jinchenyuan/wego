@@ -59,6 +59,9 @@ func WithEndpoints(endpoints []string) ClientOption {
 	}
 }
 
+// Client returns the shared etcd client. Only the controller may close it.
+func (c *Ctl) Client() *clientv3.Client { return c.client }
+
 func (c *Ctl) Close() {
 	if c.client != nil {
 		c.client.Close()

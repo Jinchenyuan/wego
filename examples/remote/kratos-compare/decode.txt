@@ -1,0 +1,42 @@
+goos: linux
+goarch: amd64
+pkg: github.com/Jinchenyuan/wego/examples/remote/kratos-compare
+cpu: 12th Gen Intel(R) Core(TM) i7-12700F
+BenchmarkDecode/Get/Direct-4         	 4081690	        88.13 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Direct-4         	 4087114	        87.05 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Direct-4         	 4114000	        87.54 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Direct-4         	 4139628	        87.79 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Direct-4         	 4071262	        87.44 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Direct-4         	 4087845	        87.58 ns/op	      24 B/op	       2 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1618639	       221.8 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1622767	       220.4 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1600010	       223.4 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1604332	       222.9 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1565576	       230.0 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Get/Wego-4           	 1632932	       218.3 ns/op	     104 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   36110	      9302 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   38870	      9574 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   35703	     10583 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   29143	     11995 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   32272	     10943 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Direct-4       	   36735	     10104 ns/op	   65536 B/op	       1 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   19896	     19822 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   15075	     23315 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   16068	     22117 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   15002	     23791 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   15180	     23677 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Bytes/Wego-4         	   16692	     21392 ns/op	  131136 B/op	       3 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    3714	     82712 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    4308	     83159 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    3901	     84716 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    4725	     81204 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    4356	     81801 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Direct-4        	    4255	     81202 ns/op	   91272 B/op	    1548 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2713	    126772 ns/op	  149856 B/op	    2071 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2996	    125677 ns/op	  149856 B/op	    2071 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2940	    125776 ns/op	  149858 B/op	    2071 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2872	    123209 ns/op	  149856 B/op	    2071 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2884	    124307 ns/op	  149856 B/op	    2071 allocs/op
+BenchmarkDecode/Rows/Wego-4          	    2860	    128392 ns/op	  149856 B/op	    2071 allocs/op
+PASS
+ok  	github.com/Jinchenyuan/wego/examples/remote/kratos-compare	12.925s

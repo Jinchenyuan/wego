@@ -1,94 +1,51 @@
 package remoteexample
 
 import (
-	"bytes"
-	"io"
 	"strings"
 	"testing"
 
-	microjson "go-micro.dev/v5/codec/json"
+	"github.com/Jinchenyuan/wego/rpc/codec"
 )
 
-// codecBuffer stands in for go-micro's in-memory read/write buffer. The
-// backing storage is reused to isolate the codec from transport buffer growth.
-type codecBuffer struct{ bytes.Buffer }
-
-func (*codecBuffer) Close() error { return nil }
-
-type duplexBuffer struct {
-	io.Reader
-	io.Writer
-}
-
-func (*duplexBuffer) Close() error { return nil }
-
-// Each operation covers the request and response of one successful RPC.
-// Encode and Decode each include construction. RoundTrip creates exactly
-// two codecs, one per peer, and measures all four operations together.
 func benchmarkMessages[Req, Rsp any](b *testing.B, request Req, response Rsp) {
-	var reqBuf, rspBuf codecBuffer
-	encode := func() {
-		reqBuf.Reset()
-		rspBuf.Reset()
-		if err := microjson.NewCodec(&reqBuf).Write(nil, &request); err != nil {
+	enc, err := codec.Lookup(codec.JSON)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var req, rsp []byte
+	encode := func(b *testing.B) {
+		req, err = enc.MarshalAppend(req[:0], &request)
+		if err != nil {
 			b.Fatal(err)
 		}
-		if err := microjson.NewCodec(&rspBuf).Write(nil, &response); err != nil {
+		rsp, err = enc.MarshalAppend(rsp[:0], &response)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
-	encode()
-	reqBytes, rspBytes := reqBuf.Bytes(), rspBuf.Bytes()
-	size := int64(len(reqBytes) + len(rspBytes))
-	b.Run("RoundTrip", func(b *testing.B) {
-		b.ReportAllocs()
-		b.SetBytes(size)
-		clientBuf := &duplexBuffer{Reader: &rspBuf, Writer: &reqBuf}
-		serverBuf := &duplexBuffer{Reader: &reqBuf, Writer: &rspBuf}
-		for b.Loop() {
-			reqBuf.Reset()
-			rspBuf.Reset()
-			client := microjson.NewCodec(clientBuf)
-			server := microjson.NewCodec(serverBuf)
-			var in Req
-			var out Rsp
-			if err := client.Write(nil, &request); err != nil {
-				b.Fatal(err)
-			}
-			if err := server.ReadBody(&in); err != nil {
-				b.Fatal(err)
-			}
-			if err := server.Write(nil, &response); err != nil {
-				b.Fatal(err)
-			}
-			if err := client.ReadBody(&out); err != nil {
-				b.Fatal(err)
-			}
+	decode := func(b *testing.B) {
+		if err := enc.Unmarshal(req, new(Req)); err != nil {
+			b.Fatal(err)
 		}
-	})
-	b.Run("Encode", func(b *testing.B) {
-		b.ReportAllocs()
-		b.SetBytes(size)
-		for b.Loop() {
-			encode()
+		if err := enc.Unmarshal(rsp, new(Rsp)); err != nil {
+			b.Fatal(err)
 		}
-	})
-	b.Run("Decode", func(b *testing.B) {
-		b.ReportAllocs()
-		b.SetBytes(size)
-		for b.Loop() {
-			reqBuf.Buffer = *bytes.NewBuffer(reqBytes)
-			rspBuf.Buffer = *bytes.NewBuffer(rspBytes)
-			var in Req
-			var out Rsp
-			if err := microjson.NewCodec(&reqBuf).ReadBody(&in); err != nil {
-				b.Fatal(err)
+	}
+	encode(b)
+	for _, mode := range []string{"Encode", "Decode", "RoundTrip"} {
+		b.Run(mode, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(req) + len(rsp)))
+			for b.Loop() {
+				if mode != "Decode" {
+					encode(b)
+				}
+				if mode != "Encode" {
+					decode(b)
+				}
 			}
-			if err := microjson.NewCodec(&rspBuf).ReadBody(&out); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
+		})
+	}
 }
 
 func BenchmarkOrdersCodec(b *testing.B) {

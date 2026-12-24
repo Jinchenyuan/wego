@@ -4,6 +4,7 @@ package detail
 import "context"
 
 //go:generate go run ../../../../cmd/wego-gen -type Details -service orders -fast-json
+//go:generate go run ../../../../cmd/wego-gen -type Details -service orders -fast-json -transport wego
 
 type Details interface {
 	Preview(context.Context, DetailedOrder) (DetailedOrder, error)

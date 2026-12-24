@@ -19,6 +19,7 @@ type Config struct {
 	LogLevel    string
 	Telemetry   telemetry.Config
 	HTTP        HTTPConfig
+	RPC         RPCConfig
 	PostgresDSN string
 	Redis       RedisConfig
 	Etcd        clientv3.Config
@@ -34,7 +35,7 @@ type ConfigError struct {
 func (e *ConfigError) Error() string { return fmt.Sprintf("config %s: %s", e.Field, e.Message) }
 
 func (c Config) Validate() error {
-	var result error
+	result := c.RPC.validate()
 	invalid := func(field, message string) {
 		result = errors.Join(result, &ConfigError{Field: field, Message: message})
 	}
@@ -120,6 +121,7 @@ func (c Config) Options() ([]Options, error) {
 		WithLogLevel(logger.ParseLevel(c.LogLevel)),
 		WithTelemetry(telemetryConfig),
 		WithHTTPConfig(c.HTTP),
+		WithRPCConfig(c.RPC),
 		WithDSN(c.PostgresDSN),
 		WithRedisConfig(c.Redis),
 		WithEtcdConfig(c.Etcd),

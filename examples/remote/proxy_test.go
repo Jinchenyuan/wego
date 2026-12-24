@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego/remote"
-	"go-micro.dev/v5/client"
-	"go-micro.dev/v5/metadata"
+	"github.com/Jinchenyuan/wego/rpc"
+	"github.com/Jinchenyuan/wego/rpc/codec"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
@@ -18,13 +18,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type spyClient struct {
-	client.Client
-	call func(context.Context, client.Request, ...client.CallOption) error
-}
+type provider struct{ c rpc.Client }
 
-func (s spyClient) Call(ctx context.Context, req client.Request, _ any, opts ...client.CallOption) error {
-	return s.call(ctx, req, opts...)
+func (p provider) RPCClient() (rpc.Client, error) { return p.c, nil }
+
+type spyClient func(context.Context, string, string, any, any, ...rpc.CallOption) error
+
+func (s spyClient) Call(ctx context.Context, service, method string, req, rsp any, opts ...rpc.CallOption) error {
+	return s(ctx, service, method, req, rsp, opts...)
 }
 
 func TestProxyRequest(t *testing.T) {
@@ -39,17 +40,17 @@ func TestProxyRequest(t *testing.T) {
 	defer cancel()
 	transportErr := errors.New("transport failure")
 	calls := 0
-	c := spyClient{client.NewClient(), func(got context.Context, req client.Request, opts ...client.CallOption) error {
+	c := spyClient(func(got context.Context, service, method string, req, rsp any, opts ...rpc.CallOption) error {
 		calls++
-		o := client.CallOptions{Retries: 5}
+		o := rpc.CallOptions{}
 		for _, opt := range opts {
 			opt(&o)
 		}
-		if got != ctx || o.Retries != 0 || req.Service() != "orders" || req.ContentType() != "application/json" || req.Endpoint() != "OrdersRemoteHandler.Get" || req.Body().(*OrdersRemoteGetRequest).Arg0 != "id" {
+		if got != ctx || o.Codec != codec.JSON || service != "orders" || method != "OrdersRemoteHandler.Get" || req.(*OrdersRemoteGetRequest).Arg0 != "id" {
 			t.Error("incorrect request or call options")
 		}
 		return transportErr
-	}}
+	})
 	orders, err := NewOrdersRemote(provider{c})
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +72,10 @@ func (internalService) Cancel(context.Context, string) error {
 }
 
 func TestHandlerError(t *testing.T) {
-	rsp := new(OrdersRemoteCancelResponse)
-	h := OrdersRemoteHandler{impl: internalService{}}
-	if err := h.Cancel(t.Context(), &OrdersRemoteCancelRequest{}, rsp); err != nil || rsp.Error == nil || rsp.Error.Code != "internal" || strings.Contains(rsp.Error.Message, "private") {
-		t.Fatalf("internal error leaked: %+v, %v", rsp, err)
+	err := wegoOrders(t, internalService{}).Cancel(t.Context(), "id")
+	var public *rpc.Error
+	if !errors.As(err, &public) || public.Code != "internal" || strings.Contains(public.Message, "private") {
+		t.Fatalf("unexpected public error: %v", err)
 	}
 }
 
@@ -96,7 +97,7 @@ func TestRPCSpans(t *testing.T) {
 		}
 		if strings.HasSuffix(span.Name(), "OrdersRemoteHandler.Cancel") && span.Status().Code == codes.Error {
 			for _, a := range span.Attributes() {
-				if a.Key == "wego.rpc.error_code" && a.Value.AsString() == "invalid_argument" {
+				if a.Key == "error.type" && a.Value.AsString() == "application_error" {
 					cancel = true
 				}
 			}
@@ -125,13 +126,14 @@ func TestRPCTracePropagation(t *testing.T) {
 	defer otel.SetTracerProvider(old)
 	defer tp.Shutdown(context.Background())
 	newMesa := ordersMesas(t, "")
-	provider, caller := newMesa("orders"), newMesa("gateway")
+	provider, caller := newMesa(), newMesa()
 	impl := traceOrders{got: make(chan context.Context, 1)}
 	if err := RegisterOrdersRemote(provider, impl); err != nil {
 		t.Fatal(err)
 	}
 	startMesa(t, provider)
-	proxy, err := NewOrdersRemote(caller)
+	md := map[string]string{"caller": "preserved"}
+	proxy, err := NewOrdersRemote(caller, rpc.WithMetadata(md))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +143,12 @@ func TestRPCTracePropagation(t *testing.T) {
 	}
 	ctx, root := tp.Tracer("test").Start(baggage.ContextWithBaggage(t.Context(), bag), "root")
 	defer root.End()
-	md := metadata.Metadata{"Traceparent": "stale", "Caller": "preserved"}
-	if _, err := proxy.Get(metadata.NewContext(ctx, md), "trace"); err != nil {
+	if _, err := proxy.Get(ctx, "trace"); err != nil {
 		t.Fatal(err)
 	}
 	got := <-impl.got
-	in, _ := metadata.FromContext(got)
-	if baggage.FromContext(got).Member("tenant").Value() != "test" || md["Traceparent"] != "stale" || in["Caller"] != "preserved" {
+	in := rpc.Metadata(got)
+	if baggage.FromContext(got).Member("tenant").Value() != "test" || len(in) != 1 || in["caller"] != "preserved" {
 		t.Fatal("lost baggage or modified caller metadata")
 	}
 	var clientSpan, serverSpan sdktrace.ReadOnlySpan

@@ -1,4 +1,4 @@
-// Command wego-gen generates native go-micro proxies and handlers from Go interfaces.
+// Command wego-gen generates Wego RPC proxies and handlers from Go interfaces.
 package main
 
 import (
@@ -12,20 +12,28 @@ import (
 	"unicode/utf8"
 )
 
+type genOptions struct {
+	transport, codec string
+	fastJSON         bool
+}
+
 func main() {
+	var opts genOptions
+	flag.StringVar(&opts.transport, "transport", "mesa", "Wego RPC binding: mesa or wego (standalone)")
+	flag.StringVar(&opts.codec, "codec", "auto", "Wego codec: auto, json, protobuf or raw")
 	dir := flag.String("dir", ".", "directory containing the interface")
 	name := flag.String("type", "", "remote interface name")
 	service := flag.String("service", "", "target service name in the registry")
 	output := flag.String("out", "", "output file relative to -dir")
-	fastJSON := flag.Bool("fast-json", false, "specialize JSON for supported record slices")
+	flag.BoolVar(&opts.fastJSON, "fast-json", false, "specialize JSON for supported record slices")
 	flag.Parse()
-	if err := run(*dir, *name, *service, *output, *fastJSON); err != nil {
+	if err := run(*dir, *name, *service, *output, opts); err != nil {
 		fmt.Fprintln(os.Stderr, "wego-gen:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, name, service, output string, fastJSON bool) error {
+func run(dir, name, service, output string, opts genOptions) error {
 	if name == "" {
 		return errors.New("-type is required")
 	}
@@ -33,12 +41,16 @@ func run(dir, name, service, output string, fastJSON bool) error {
 		service = defaultServiceName(name)
 	}
 	if output == "" {
-		output = "zz_" + lowerFirst(name) + "_remote.gen.go"
+		suffix := "_remote.gen.go"
+		if opts.transport == "wego" {
+			suffix = "_rpc.gen.go"
+		}
+		output = "zz_" + lowerFirst(name) + suffix
 	}
 	if !filepath.IsAbs(output) {
 		output = filepath.Join(dir, output)
 	}
-	data, err := generate(dir, name, service, fastJSON)
+	data, err := generate(dir, name, service, opts)
 	if err != nil {
 		return err
 	}

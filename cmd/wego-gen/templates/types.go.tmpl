@@ -6,14 +6,14 @@ import (
     {{end}}
 )
 
-{{range .Methods}}
-type {{$.Name}}{{.Name}}Request struct {
+{{range .Methods}}{{if eq .Codec "JSON"}}
+type {{$.Prefix}}{{.Name}}Request struct {
     {{range $i,$type := .Args}}Arg{{$i}} {{$type}} `json:"arg{{$i}}"`
     {{end}}
 }
 
-type {{$.Name}}{{.Name}}Response struct {
+type {{$.Prefix}}{{.Name}}Response struct {
     {{if .Result}}Result {{.Result}} `json:"result"`{{end}}
-    Error *_wegoRemote.Error `json:"error,omitempty"`
+    Error *_wegoRPC.Error `json:"error,omitempty"`
 }
-{{end}}
+{{end}}{{end}}

@@ -5,5 +5,6 @@ type NetType uint8
 const (
 	HTTP NetType = iota + 1
 	TCP
-	MICRO_SERVER
+	_ // Preserve the numeric value of WEGO_RPC.
+	WEGO_RPC
 )

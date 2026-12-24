@@ -11,19 +11,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"go-micro.dev/v5/client"
-	microerrors "go-micro.dev/v5/errors"
-	"go-micro.dev/v5/transport"
 )
 
-func baselineOrders(t *testing.T) OrdersRemote {
+func baselineOrders(t *testing.T) ordersClients {
 	t.Helper()
 	if os.Getenv("WEGO_RPC_BASELINE") != "1" {
 		t.Skip("run examples/remote/baseline.sh for the opt-in RPC measurements")
-	}
-	if os.Getenv("WEGO_BENCH_NATIVE") == "1" {
-		return benchmarkClient(t)
 	}
 	return wegoOrders(t, OrdersService{})
 }
@@ -82,49 +75,11 @@ func TestOrdersLatency(t *testing.T) {
 	}
 }
 
-// Install counters only in the retention experiment. Count physical dials
-// and closes underneath go-micro's client pool, excluding broker traffic.
-type countingTransport struct {
-	transport.Transport
-	open  atomic.Int64
-	dials atomic.Int64
-}
-
-type countedConnection struct {
-	transport.Client
-	owner *countingTransport
-	once  sync.Once
-}
-
-func (tr *countingTransport) Dial(addr string, opts ...transport.DialOption) (transport.Client, error) {
-	c, err := tr.Transport.Dial(addr, opts...)
-	if err != nil {
-		return nil, err
-	}
-	tr.open.Add(1)
-	tr.dials.Add(1)
-	return &countedConnection{Client: c, owner: tr}, nil
-}
-
-func (c *countedConnection) Close() error {
-	err := c.Client.Close()
-	if err == nil {
-		c.once.Do(func() { c.owner.open.Add(-1) })
-	}
-	return err
-}
-
 // Keep the same service, proxy and pool alive across all three checkpoints.
 // Snapshot before cleanup so retained request state stays visible to pprof.
 func TestOrdersRetention(t *testing.T) {
 	orders := baselineOrders(t)
-	c := orders.(*_OrdersRemoteProxy).client
-	tr := &countingTransport{Transport: c.Options().Transport}
-	if err := c.Init(client.Transport(tr)); err != nil {
-		t.Fatal(err)
-	}
 	workers := runtime.GOMAXPROCS(0)
-	var timeouts atomic.Int64
 	var aborted atomic.Bool
 	previous := 0
 	for _, count := range []int{40000, 80000, 160000} {
@@ -135,11 +90,6 @@ func TestOrdersRetention(t *testing.T) {
 					order, err := orders.Get(context.Background(), "order-1")
 					if err != nil || order.ID != "order-1" || order.Status != "accepted" {
 						t.Errorf("Get %d: %+v, %v", i, order, err)
-						// Keep the run failed. A 408 can replace a pooled connection.
-						// Record later checkpoints too, without retrying the call.
-						if err != nil && microerrors.FromError(err).Code == 408 && timeouts.Add(1) <= 5 {
-							continue
-						}
 						aborted.Store(true)
 						return
 					}
@@ -155,7 +105,7 @@ func TestOrdersRetention(t *testing.T) {
 		runtime.GC()
 		var stats runtime.MemStats
 		runtime.ReadMemStats(&stats)
-		t.Logf("calls=%d heap_bytes=%d open=%d dials=%d goroutines=%d timeouts=%d", count, stats.HeapAlloc, tr.open.Load(), tr.dials.Load(), runtime.NumGoroutine(), timeouts.Load())
+		t.Logf("calls=%d heap_bytes=%d goroutines=%d", count, stats.HeapAlloc, runtime.NumGoroutine())
 		if prefix := os.Getenv("WEGO_HEAP_PREFIX"); prefix != "" {
 			f, err := os.Create(fmt.Sprintf("%s-%d.mem", prefix, count))
 			if err != nil {

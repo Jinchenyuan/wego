@@ -4,7 +4,8 @@ package detail
 import (
 	_wegoContext "context"
 	_wegoRemote "github.com/Jinchenyuan/wego/remote"
-	_wegoClient "go-micro.dev/v5/client"
+	_wegoRPC "github.com/Jinchenyuan/wego/rpc"
+	_wegoCodec "github.com/Jinchenyuan/wego/rpc/codec"
 )
 
 type DetailsPreviewRequest struct {
@@ -12,59 +13,60 @@ type DetailsPreviewRequest struct {
 }
 
 type DetailsPreviewResponse struct {
-	Result DetailedOrder      `json:"result"`
-	Error  *_wegoRemote.Error `json:"error,omitempty"`
+	Result DetailedOrder   `json:"result"`
+	Error  *_wegoRPC.Error `json:"error,omitempty"`
 }
 
-// DetailsHandler adapts Details to the go-micro server.
-type DetailsHandler struct{ impl Details }
+// RPCError reports the application result to unary interceptors.
+func (r *DetailsPreviewResponse) RPCError() *_wegoRPC.Error {
+	return r.Error
+}
 
-func RegisterDetails(registrar _wegoRemote.Registrar, impl Details) error {
-	if _wegoRemote.IsNil(registrar) || _wegoRemote.IsNil(impl) {
-		return _wegoRemote.ErrInvalidHandler
+// RegisterDetails installs every method of Details as one Wego RPC contract.
+func RegisterDetails(registrar _wegoRPC.Registrar, impl Details) error {
+	if _wegoRPC.IsNil(registrar) || _wegoRPC.IsNil(impl) {
+		return _wegoRPC.ErrInvalidHandler
 	}
-	return registrar.RegisterRemote(&DetailsHandler{impl: impl})
+	return registrar.RegisterRPC("orders",
+		_wegoRPC.NewMethod("DetailsHandler.Preview", _wegoCodec.JSON,
+			func(ctx _wegoContext.Context, req *DetailsPreviewRequest) (*DetailsPreviewResponse, error) {
+				result, err := impl.Preview(ctx, req.Arg0)
+				if err != nil {
+					return &DetailsPreviewResponse{Error: _wegoRPC.FromError(err)}, nil
+				}
+				return &DetailsPreviewResponse{Result: result}, nil
+			}),
+	)
 }
 
-func (h *DetailsHandler) Preview(ctx _wegoContext.Context, req *DetailsPreviewRequest, rsp *DetailsPreviewResponse) error {
-	result, err := h.impl.Preview(ctx, req.Arg0)
-	if err != nil {
-		rsp.Error = _wegoRemote.HandlerError(ctx, "DetailsHandler.Preview", err)
-		return nil
-	}
-	rsp.Result = result
-	return nil
+type _DetailsProxy struct {
+	callPreview _wegoRPC.UnaryCall
 }
-
-type _DetailsProxy struct{ client _wegoClient.Client }
 
 var _ Details = (*_DetailsProxy)(nil)
 
-// NewDetails creates a reusable proxy for orders.
-func NewDetails(provider _wegoRemote.ClientProvider) (Details, error) {
-	if _wegoRemote.IsNil(provider) {
-		return nil, _wegoRemote.ErrInvalidClient
+// NewDetails binds Details to the provider's shared Wego RPC client.
+func NewDetails(provider _wegoRemote.ClientProvider, opts ..._wegoRPC.CallOption) (Details, error) {
+	if _wegoRPC.IsNil(provider) {
+		return nil, _wegoRPC.ErrInvalidClient
 	}
-	c, err := provider.RemoteClient()
+	client, err := provider.RPCClient()
 	if err != nil {
 		return nil, err
 	}
-	if _wegoRemote.IsNil(c) {
-		return nil, _wegoRemote.ErrInvalidClient
+	if _wegoRPC.IsNil(client) {
+		return nil, _wegoRPC.ErrInvalidClient
 	}
-	return &_DetailsProxy{client: c}, nil
+	return &_DetailsProxy{
+		callPreview: _wegoRPC.Bind(client, "orders", "DetailsHandler.Preview", _wegoCodec.JSON, opts...),
+	}, nil
 }
 
 func (p *_DetailsProxy) Preview(ctx _wegoContext.Context, arg0 DetailedOrder) (DetailedOrder, error) {
 	var zero DetailedOrder
-	if err := ctx.Err(); err != nil {
-		return zero, err
-	}
-	req := p.client.NewRequest("orders", "DetailsHandler.Preview",
-		&DetailsPreviewRequest{Arg0: arg0},
-		_wegoClient.WithContentType("application/json"))
+	req := &DetailsPreviewRequest{Arg0: arg0}
 	var rsp DetailsPreviewResponse
-	if err := p.client.Call(ctx, req, &rsp, _wegoClient.WithRetries(0)); err != nil {
+	if err := p.callPreview(ctx, req, &rsp); err != nil {
 		return zero, err
 	}
 	if rsp.Error != nil {
@@ -89,7 +91,7 @@ var _ struct {
 	Available bool   "json:\"available\""
 } = OrderItem{}
 
-func _DetailsEncodeDetailedOrder(w *_wegoRemote.JSONWriter, x *DetailedOrder) bool {
+func _DetailsEncodeDetailedOrder(w *_wegoCodec.JSONWriter, x *DetailedOrder) bool {
 	w.Raw("{\"id\":")
 	if !w.String(x.ID) {
 		return false
@@ -129,7 +131,7 @@ func _DetailsEncodeDetailedOrder(w *_wegoRemote.JSONWriter, x *DetailedOrder) bo
 	w.Raw("}")
 	return true
 }
-func _DetailsDecodeDetailedOrder(r *_wegoRemote.JSONReader, x *DetailedOrder) bool {
+func _DetailsDecodeDetailedOrder(r *_wegoCodec.JSONReader, x *DetailedOrder) bool {
 	if !r.Match("{\"id\":") || !r.String(&x.ID) {
 		return false
 	}
@@ -186,7 +188,7 @@ func _DetailsDecodeDetailedOrder(r *_wegoRemote.JSONReader, x *DetailedOrder) bo
 	return true
 }
 
-func (m *DetailsPreviewRequest) WegoEncodeJSON(w *_wegoRemote.JSONWriter) bool {
+func (m *DetailsPreviewRequest) WegoEncodeJSON(w *_wegoCodec.JSONWriter) bool {
 	if m == nil {
 		return false
 	}
@@ -197,7 +199,7 @@ func (m *DetailsPreviewRequest) WegoEncodeJSON(w *_wegoRemote.JSONWriter) bool {
 	w.Raw("}")
 	return true
 }
-func (m *DetailsPreviewRequest) WegoDecodeJSON(r _wegoRemote.JSONReader) bool {
+func (m *DetailsPreviewRequest) WegoDecodeJSON(r _wegoCodec.JSONReader) bool {
 	if m == nil || !r.Match("{\"arg0\":") {
 		return false
 	}
@@ -209,7 +211,7 @@ func (m *DetailsPreviewRequest) WegoDecodeJSON(r _wegoRemote.JSONReader) bool {
 	return true
 }
 
-func (m *DetailsPreviewResponse) WegoEncodeJSON(w *_wegoRemote.JSONWriter) bool {
+func (m *DetailsPreviewResponse) WegoEncodeJSON(w *_wegoCodec.JSONWriter) bool {
 	if m == nil || m.Error != nil {
 		return false
 	}
@@ -220,7 +222,7 @@ func (m *DetailsPreviewResponse) WegoEncodeJSON(w *_wegoRemote.JSONWriter) bool 
 	w.Raw("}")
 	return true
 }
-func (m *DetailsPreviewResponse) WegoDecodeJSON(r _wegoRemote.JSONReader) bool {
+func (m *DetailsPreviewResponse) WegoDecodeJSON(r _wegoCodec.JSONReader) bool {
 	if m == nil || !r.Match("{\"result\":") {
 		return false
 	}

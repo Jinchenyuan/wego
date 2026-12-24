@@ -1,5 +1,7 @@
 # Orders RPC performance baseline, phase 2.1
 
+> Archived measurements from before the migration. The current baseline script runs Wego RPC only. See the [Wego RPC guide](../../rpc/README.md) for the current setup.
+
 > Historical record. The RPC commands below predate the Wego wrapper. Use
 > [the P1 reproduction steps](performance.md#reproduce) for the current benchmarks.
 

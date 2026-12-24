@@ -3,7 +3,7 @@
 set -euo pipefail
 out=$(mktemp -d)
 echo "$out"
-export GOMAXPROCS=4 WEGO_BENCH_NATIVE=0 WEGO_RPC_BASELINE=1 WEGO_RPC_LONG_HEAP=0
+export GOMAXPROCS=4 WEGO_RPC_BASELINE=1 WEGO_RPC_LONG_HEAP=0
 pkg=examples/remote/internal/detail
 go build -o "$out/wego-gen" ./cmd/wego-gen
 for build in before after; do
@@ -40,7 +40,7 @@ for phase in bench latency profile heap; do
                 echo "$name"
                 "./$build.test" -test.count=1 -test.cpu=4 -test.timeout=90s "${args[@]}" > "$name.log" 2>&1
                 grep -qx PASS "$name.log"
-                if grep -Eq -- '--- (FAIL|SKIP)|"code":408' "$name.log"; then exit 1; fi
+                if grep -Eq -- '--- (FAIL|SKIP)' "$name.log"; then exit 1; fi
             done
         done
     done
@@ -52,5 +52,5 @@ for build in after before; do
     "./$build.test" -test.cpu=4 -test.v -test.timeout=180s \
         -test.run='^TestOrdersLargeRetention$/^Multi$' > "$name.log" 2>&1
     grep -qx PASS "$name.log"
-    if grep -Eq -- '--- (FAIL|SKIP)|"code":408' "$name.log"; then exit 1; fi
+    if grep -Eq -- '--- (FAIL|SKIP)' "$name.log"; then exit 1; fi
 done

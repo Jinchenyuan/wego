@@ -1,5 +1,7 @@
 # Orders RPC baseline after P0
 
+> Archived measurements from before the migration. The current baseline script runs Wego RPC only. See the [Wego RPC guide](../../rpc/README.md) for the current setup.
+
 This report preserves the P1 measurements. Later paired measurements and
 reproduction commands cover [HTTP/1 server writes](p2-small/README.md),
 [large JSON frames](p2-large/README.md), [generated JSON codecs](p2-codec/README.md)

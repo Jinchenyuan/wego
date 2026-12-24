@@ -10,20 +10,16 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego"
+	"github.com/Jinchenyuan/wego/examples/remote/internal/bench"
 	"github.com/Jinchenyuan/wego/examples/remote/internal/detail"
 	"github.com/Jinchenyuan/wego/remote"
-	"github.com/Jinchenyuan/wego/telemetry"
-	"github.com/Jinchenyuan/wego/transport/micro"
-	goMicro "go-micro.dev/v5"
-	"go-micro.dev/v5/client"
-	microerrors "go-micro.dev/v5/errors"
-	"go-micro.dev/v5/registry"
-	"go-micro.dev/v5/selector"
-	"go-micro.dev/v5/server"
+	"github.com/Jinchenyuan/wego/rpc"
+	"github.com/Jinchenyuan/wego/rpc/direct"
+	"github.com/Jinchenyuan/wego/rpc/discovery"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-func startMesa(t *testing.T, m *wego.Mesa) {
+func startMesa(t testing.TB, m *wego.Mesa) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -51,44 +47,48 @@ func startMesa(t *testing.T, m *wego.Mesa) {
 	}
 }
 
-func ordersMesas(t *testing.T, endpoint string) func(string) *wego.Mesa {
-	var reg registry.Registry
-	if endpoint == "" {
-		reg = registry.NewMemoryRegistry()
+func ordersMesas(t *testing.T, endpoint string) func() *wego.Mesa {
+	var reg discovery.Memory
+	store := wego.WithWegoRPCRegistry(&reg)
+	if endpoint != "" {
+		store = wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{endpoint}})
 	}
-	return func(name string) *wego.Mesa {
-		t.Helper()
-		scheme := micro.ServiceScheme{Name: name}
-		var opts []wego.Options
-		if endpoint != "" {
-			opts = []wego.Options{wego.WithServiceScheme(scheme), wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{endpoint}})}
-		} else {
-			runtime, err := telemetry.New(t.Context(), telemetry.Config{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			opts = []wego.Options{wego.WithServers(micro.NewMicroServer(micro.WithRegistry(reg), micro.WithServiceScheme(scheme), micro.WithTelemetry(runtime)))}
-		}
-		m, err := wego.New(opts...)
+	return func() *wego.Mesa {
+		return rpcMesa(t, store)
+	}
+}
+
+func waitInstances(t *testing.T, caller *wego.Mesa, n int) {
+	t.Helper()
+	client, err := caller.RPCClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		nodes, err := client.(*direct.ServiceClient).Instances(ctx, "orders")
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := m.Shutdown(context.Background()); err != nil {
-				t.Error(err)
-			}
-		})
-		return m
+		if len(nodes) == n {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("want %d instances, got %v", n, nodes)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 
 func testOrders(t *testing.T, endpoint string) {
 	newMesa := ordersMesas(t, endpoint)
-	server, caller := newMesa("orders"), newMesa("gateway")
+	server, caller := newMesa(), newMesa()
 	if err := RegisterOrdersRemote(server, OrdersService{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterOrdersRemote(server, OrdersService{}); err == nil || !strings.Contains(err.Error(), "OrdersRemoteHandler") {
+	if err := RegisterOrdersRemote(server, OrdersService{}); !errors.Is(err, rpc.ErrRegistration) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	orders, err := NewOrdersRemote(caller)
@@ -98,7 +98,7 @@ func testOrders(t *testing.T, endpoint string) {
 	startMesa(t, server)
 	startMesa(t, caller)
 	for _, m := range []*wego.Mesa{server, caller} {
-		if health := m.Readiness(t.Context()); !health.OK || !health.Checks["rpc"].OK {
+		if health := m.Readiness(t.Context()); !health.OK || health.Checks["rpc"].OK != (m == server) {
 			t.Fatalf("RPC registration: %+v", health)
 		}
 	}
@@ -142,137 +142,58 @@ func TestOrdersEtcdRecovery(t *testing.T) {
 		t.Skip("set WEGO_TEST_ETCD to an isolated host:port")
 	}
 	newMesa := ordersMesas(t, endpoint)
-	caller := newMesa("gateway")
+	caller := newMesa()
 	startMesa(t, caller)
 	orders, err := NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := caller.RemoteClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sel := c.Options().Selector
-	// Poll discovery only. Never retry the business call. v5.19.1 can rate
-	// limit refreshes for five seconds following an empty registry lookup.
-	waitForProvider := func(want bool) {
-		t.Helper()
-		until := time.Now().Add(8 * time.Second)
-		for {
-			_, err := sel.Select("orders")
-			if (want && err == nil) || (!want && errors.Is(err, selector.ErrNotFound)) {
-				return
-			}
-			if (err != nil && !errors.Is(err, selector.ErrNotFound)) || time.Now().After(until) {
-				t.Fatalf("expected provider available=%v, select: %v", want, err)
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-	}
-	if _, err := sel.Select("orders"); !errors.Is(err, selector.ErrNotFound) {
-		t.Fatalf("expected an empty registry, got %v", err)
-	}
+	waitInstances(t, caller, 0)
 	for _, id := range []string{"initial", "replacement"} {
-		m := newMesa("orders")
+		m := newMesa()
 		if err := RegisterOrdersRemote(m, OrdersService{}); err != nil {
 			t.Fatal(err)
 		}
 		startMesa(t, m)
-		waitForProvider(true)
+		waitInstances(t, caller, 1)
 		if got, err := orders.Get(t.Context(), id); err != nil || got.ID != id {
 			t.Fatalf("Get(%q): %+v, %v", id, got, err)
 		}
 		if err := m.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		waitForProvider(false)
+		waitInstances(t, caller, 0)
 	}
 }
 
-type provider struct{ c client.Client }
+type ordersClients struct {
+	OrdersRemote
+	details detail.Details
+}
 
-func (p provider) RemoteClient() (client.Client, error) { return p.c, nil }
-
-// Keep the same loopback transport and memory registry as the original benchmark.
-func benchmarkClient(t testing.TB) OrdersRemote {
+func wegoOrders(t testing.TB, impl OrdersRemote) ordersClients {
 	t.Helper()
-	reg := registry.NewMemoryRegistry()
-	sel := selector.NewSelector(selector.Registry(reg))
-	t.Cleanup(func() { _ = sel.Close() })
-	service := goMicro.New("orders", goMicro.Address("127.0.0.1:0"), goMicro.Selector(sel), goMicro.Registry(reg))
-	if err := service.Handle(&OrdersRemoteHandler{impl: OrdersService{}}); err != nil {
+	m := rpcMesa(t, wego.WithWegoRPCRegistry(&discovery.Memory{}))
+	if err := RegisterOrdersRemote(m, impl); err != nil {
 		t.Fatal(err)
 	}
-	if err := detail.RegisterDetails(nativeRegistrar{service}, detailedOrders{}); err != nil {
+	if err := detail.RegisterDetails(m, detailedOrders{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = service.Stop() })
-	orders, err := NewOrdersRemote(provider{service.Client()})
+	startMesa(t, m)
+	orders, err := NewOrdersRemote(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return orders
-}
-
-func wegoOrders(t testing.TB, impl OrdersRemote, extra ...micro.Options) OrdersRemote {
-	t.Helper()
-	opts := []micro.Options{micro.WithRegistry(registry.NewMemoryRegistry()),
-		micro.WithServiceScheme(micro.ServiceScheme{Name: "orders"})}
-	s := micro.NewMicroServer(append(opts, extra...)...)
-	t.Cleanup(func() {
-		if err := s.Stop(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := s.RegisterHandler(func(svc goMicro.Service) error {
-		return svc.Server().Init(server.Address("127.0.0.1:0"))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := RegisterOrdersRemote(s, impl); err != nil {
-		t.Fatal(err)
-	}
-	if err := detail.RegisterDetails(s, detailedOrders{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	orders, err := NewOrdersRemote(s)
+	details, err := detail.NewDetails(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return orders
-}
-
-func BenchmarkOrdersNative(b *testing.B) {
-	if os.Getenv("WEGO_BENCH_NATIVE") != "1" {
-		b.Skip("set WEGO_BENCH_NATIVE=1 to reproduce the phase 2.1 baseline")
-	}
-	benchmarkOrders(b, benchmarkClient(b))
+	return ordersClients{orders, details}
 }
 
 func BenchmarkOrders(b *testing.B) {
 	benchmarkOrders(b, wegoOrders(b, OrdersService{}))
-}
-
-// Include the disabled telemetry runtime installed by Mesa in production.
-func BenchmarkOrdersTracingDisabled(b *testing.B) {
-	rt, err := telemetry.New(b.Context(), telemetry.Config{})
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
-	orders := wegoOrders(b, OrdersService{}, micro.WithTelemetry(rt))
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := orders.Get(context.Background(), "order-1"); err != nil {
-			b.Fatal(err)
-		}
-	}
 }
 
 type ordersWorkload struct {
@@ -280,7 +201,8 @@ type ordersWorkload struct {
 	call func() error
 }
 
-func serialWorkloads(orders OrdersRemote) []ordersWorkload {
+func serialWorkloads(orders ordersClients) []ordersWorkload {
+	details := orders.details
 	ctx := context.Background()
 	small := Order{ID: "order-1", Status: "accepted"}
 	large := Order{ID: strings.Repeat("a", 64<<10), Status: "accepted"}
@@ -289,12 +211,8 @@ func serialWorkloads(orders OrdersRemote) []ordersWorkload {
 	for i := range unique.Items {
 		unique.Items[i].Name = fmt.Sprintf("订单商品编号%05d，限时配送", i)
 	}
-	details, initErr := detailsClient(orders)
 	preview := func(v DetailedOrder) func() error {
 		return func() error {
-			if initErr != nil {
-				return initErr
-			}
 			_, err := details.Preview(ctx, v)
 			return err
 		}
@@ -308,16 +226,16 @@ func serialWorkloads(orders OrdersRemote) []ordersWorkload {
 	}
 }
 
-func benchmarkOrders(b *testing.B, orders OrdersRemote) {
+func benchmarkOrders(b *testing.B, orders ordersClients) {
 	for _, tc := range serialWorkloads(orders) {
 		if !b.Run(tc.name, func(b *testing.B) {
-			startCPU, startGC := gcWork()
+			startCPU, startGC := bench.GCWork()
 			for b.Loop() {
 				if err := tc.call(); err != nil {
 					b.Fatal(err)
 				}
 			}
-			endCPU, endGC := gcWork()
+			endCPU, endGC := bench.GCWork()
 			b.ReportMetric((endCPU-startCPU)*1e6/float64(b.N), "gc-us/op")
 			b.ReportMetric(float64(endGC-startGC)*1000/float64(b.N), "GC/kop")
 		}) {
@@ -373,7 +291,7 @@ func TestOrdersDeadline(t *testing.T) {
 	}
 	for _, budget := range []time.Duration{0, 500 * time.Millisecond, 8 * time.Second, 0} {
 		ctx := t.Context()
-		want := client.DefaultConnectionTimeout
+		want := 5 * time.Second
 		if budget > 0 {
 			var stop context.CancelFunc
 			ctx, stop = context.WithTimeout(ctx, budget)
@@ -383,7 +301,7 @@ func TestOrdersDeadline(t *testing.T) {
 		if _, err := orders.Get(ctx, "fast"); err != nil {
 			t.Fatal(err)
 		}
-		if got := <-impl.budgets; got <= 0 || got > want || got < want/2 {
+		if got := <-impl.budgets; got <= 0 || got > want+time.Millisecond || got < want/2 {
 			t.Errorf("caller budget %v: handler got %v, want up to %v", budget, got, want)
 		}
 	}
@@ -391,15 +309,12 @@ func TestOrdersDeadline(t *testing.T) {
 	defer stop()
 	if _, err := orders.Get(short, "slow"); err == nil {
 		t.Fatal("slow call unexpectedly succeeded")
-	} else if microerrors.FromError(err).Code != 408 {
-		var public *remote.Error
-		if !errors.As(err, &public) || public.Code != "deadline_exceeded" {
-			t.Fatalf("unexpected timeout error: %v", err)
-		}
+	} else if direct.Status(err) != "deadline_exceeded" {
+		t.Fatalf("unexpected timeout error: %v", err)
 	}
 	select {
 	case err := <-impl.finished:
-		if !errors.Is(err, context.DeadlineExceeded) || len(impl.budgets) != 1 {
+		if (!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)) || len(impl.budgets) != 1 {
 			t.Fatalf("slow call: handler error %v, dispatched %d times", err, len(impl.budgets))
 		}
 	case <-time.After(2 * time.Second):
@@ -413,37 +328,25 @@ func TestOrdersEtcdSameName(t *testing.T) {
 		t.Skip("set WEGO_TEST_ETCD to an isolated host:port")
 	}
 	newMesa := ordersMesas(t, endpoint)
-	first, second := newMesa("orders-pair"), newMesa("orders-pair")
-	startMesa(t, first)
-	startMesa(t, second)
-	c, err := newMesa("observer").RemoteClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := c.Options().Registry
-	check := func(n int) {
-		t.Helper()
-		versions, err := reg.GetService("orders-pair")
-		if n == 0 && errors.Is(err, registry.ErrNotFound) {
-			return
+	first, second := newMesa(), newMesa()
+	for _, m := range []*wego.Mesa{first, second} {
+		if err := RegisterOrdersRemote(m, OrdersService{}); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || len(versions) != 1 || len(versions[0].Nodes) != n {
-			t.Fatalf("want %d nodes: %v, %v", n, versions, err)
-		}
+		startMesa(t, m)
 	}
-	check(2)
+	observer := newMesa()
+	waitInstances(t, observer, 2)
 	if err := first.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	check(1)
+	waitInstances(t, observer, 1)
 	if err := second.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	check(0)
+	waitInstances(t, observer, 0)
 }
 
-// A watch created directly against the registry is independent of the
-// selector. It must terminate when Mesa closes the underlying client.
 func TestOrdersEtcdLifecycle(t *testing.T) {
 	endpoint := os.Getenv("WEGO_TEST_ETCD")
 	if endpoint == "" {
@@ -451,29 +354,18 @@ func TestOrdersEtcdLifecycle(t *testing.T) {
 	}
 	for i := range 8 {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			m := ordersMesas(t, endpoint)("lifecycle")
+			m := ordersMesas(t, endpoint)()
 			startMesa(t, m)
-			c, err := m.RemoteClient()
+			c, err := m.RPCClient()
 			if err != nil {
 				t.Fatal(err)
 			}
-			w, err := c.Options().Registry.Watch(registry.WatchService("lifecycle-unused"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer w.Stop()
-			done := make(chan error, 1)
-			go func() { _, err := w.Next(); done <- err }()
+			waitInstances(t, m, 0)
 			if err := m.Shutdown(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			select {
-			case err := <-done:
-				if err == nil {
-					t.Fatal("unexpected service event")
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("registry watch still active after shutdown")
+			if _, err := c.(*direct.ServiceClient).Instances(t.Context(), "orders"); !errors.Is(err, direct.ErrClosed) {
+				t.Fatal(err)
 			}
 		})
 	}

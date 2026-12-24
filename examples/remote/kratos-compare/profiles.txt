@@ -1,0 +1,63 @@
+kratos get 32 100000
+Showing nodes accounting for 661.69MB, 51.99% of 1272.65MB total
+Dropped 177 nodes (cum <= 6.36MB)
+Showing top 10 nodes out of 108
+      flat  flat%   sum%        cum   cum%
+  151.56MB 11.91% 11.91%   151.56MB 11.91%  golang.org/x/net/http2.(*Framer).readMetaFrame.func1
+  149.56MB 11.75% 23.66%   244.57MB 19.22%  google.golang.org/grpc/internal/transport.(*http2Server).operateHeaders
+   60.52MB  4.76% 28.42%   102.02MB  8.02%  google.golang.org/grpc/internal/transport.(*http2Client).newStream
+      49MB  3.85% 32.27%       49MB  3.85%  context.WithValue
+   47.50MB  3.73% 36.00%    78.51MB  6.17%  context.WithDeadlineCause
+   44.01MB  3.46% 39.46%    64.01MB  5.03%  google.golang.org/grpc/internal/transport.(*http2Client).operateHeaders
+   42.51MB  3.34% 42.80%    50.51MB  3.97%  google.golang.org/grpc/metadata.FromIncomingContext
+   41.51MB  3.26% 46.06%   321.56MB 25.27%  google.golang.org/grpc.newClientStreamWithParams
+   38.50MB  3.03% 49.09%    38.50MB  3.03%  time.newTimer
+      37MB  2.91% 51.99%       37MB  2.91%  context.(*cancelCtx).Done
+
+wego-pb get 32 100000
+Showing nodes accounting for 244.53MB, 78.18% of 312.79MB total
+Dropped 108 nodes (cum <= 1.56MB)
+Showing top 10 nodes out of 55
+      flat  flat%   sum%        cum   cum%
+   45.01MB 14.39% 14.39%    96.51MB 30.85%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+   36.50MB 11.67% 26.06%       44MB 14.07%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+   34.50MB 11.03% 37.09%    53.01MB 16.95%  context.WithDeadlineCause
+   32.01MB 10.23% 47.32%    32.01MB 10.23%  github.com/Jinchenyuan/wego/rpc/internal/protocol.scanMetadata
+      28MB  8.95% 56.28%       39MB 12.47%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+      18MB  5.76% 62.03%       18MB  5.76%  time.newTimer
+      14MB  4.48% 66.51%       14MB  4.48%  reflect.New
+      13MB  4.16% 70.66%    47.01MB 15.03%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+      13MB  4.16% 74.82%       13MB  4.16%  context.(*cancelCtx).Done
+   10.50MB  3.36% 78.18%    10.50MB  3.36%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+
+kratos rows 4 8000
+Showing nodes accounting for 1515.33MB, 95.33% of 1589.52MB total
+Dropped 178 nodes (cum <= 7.95MB)
+Showing top 10 nodes out of 58
+      flat  flat%   sum%        cum   cum%
+  756.57MB 47.60% 47.60%   756.57MB 47.60%  reflect.New
+  498.02MB 31.33% 78.93%   498.02MB 31.33%  google.golang.org/protobuf/internal/impl.consumeStringValidateUTF8
+  144.97MB  9.12% 88.05%   144.97MB  9.12%  google.golang.org/protobuf/internal/impl.pointer.AppendPointerSlice
+   69.76MB  4.39% 92.44%    69.76MB  4.39%  google.golang.org/grpc/internal/mem.(*sizedBufferPool).Get
+   12.01MB  0.76% 93.19%    14.05MB  0.88%  google.golang.org/grpc/internal/transport.(*framer).readDataFrame
+   11.51MB  0.72% 93.92%    14.51MB  0.91%  google.golang.org/grpc/internal/transport.(*http2Server).operateHeaders
+   10.50MB  0.66% 94.58%    10.50MB  0.66%  golang.org/x/net/http2.(*Framer).readMetaFrame.func1
+    5.50MB  0.35% 94.92%        9MB  0.57%  google.golang.org/grpc/internal/transport.(*http2Client).newStream
+       4MB  0.25% 95.18%        8MB   0.5%  google.golang.org/grpc/internal/transport.(*http2Client).operateHeaders
+    2.50MB  0.16% 95.33%       26MB  1.64%  google.golang.org/grpc.newClientStreamWithParams
+
+wego-pb rows 4 8000
+Showing nodes accounting for 2381.13MB, 98.76% of 2410.95MB total
+Dropped 96 nodes (cum <= 12.05MB)
+Showing top 10 nodes out of 39
+      flat  flat%   sum%        cum   cum%
+ 1525.14MB 63.26% 63.26%  1525.14MB 63.26%  reflect.New
+  488.52MB 20.26% 83.52%   488.52MB 20.26%  google.golang.org/protobuf/internal/impl.consumeStringValidateUTF8
+  297.95MB 12.36% 95.88%   297.95MB 12.36%  google.golang.org/protobuf/internal/impl.pointer.AppendPointerSlice (inline)
+   35.87MB  1.49% 97.37%    35.87MB  1.49%  slices.Grow[go.shape.[]uint8,go.shape.uint8] (inline)
+   30.15MB  1.25% 98.62%    30.15MB  1.25%  google.golang.org/protobuf/proto.MarshalOptions.marshal
+    1.50MB 0.062% 98.68%  1169.08MB 48.49%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+       1MB 0.041% 98.72%    23.77MB  0.99%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+       1MB 0.041% 98.76%  1176.08MB 48.78%  github.com/Jinchenyuan/wego/examples/remote/kratos-compare.(*_OrdersRemoteRPCProxy).Rows
+         0     0% 98.76%    13.50MB  0.56%  github.com/Jinchenyuan/wego/examples/remote/internal/bench.Measure.func1
+         0     0% 98.76%    13.50MB  0.56%  github.com/Jinchenyuan/wego/examples/remote/internal/bench.RunCalls.func1

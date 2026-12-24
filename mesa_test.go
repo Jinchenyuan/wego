@@ -13,14 +13,12 @@ import (
 
 	"github.com/Jinchenyuan/wego/pubsub"
 	"github.com/Jinchenyuan/wego/reminder"
+	"github.com/Jinchenyuan/wego/rpc/direct"
+	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/transport"
 	httptransport "github.com/Jinchenyuan/wego/transport/http"
-	"github.com/Jinchenyuan/wego/transport/micro"
 	redis "github.com/redis/go-redis/v9"
 	"github.com/uptrace/bun"
-	goMicro "go-micro.dev/v5"
-	"go-micro.dev/v5/registry"
-	"go-micro.dev/v5/server"
 )
 
 type lifecycleServer struct {
@@ -453,53 +451,26 @@ func TestShutdownDuringStartup(t *testing.T) {
 	}
 }
 
-// Observe the actual listener addresses before go-micro restores its :0
-// configuration on Stop.
-type rpcStartupProbe struct {
-	lifecycleServer
-	reg       registry.Registry
-	addresses []string
-}
-
-func (p *rpcStartupProbe) Start(context.Context) error {
-	for _, name := range []string{"gateway", "orders"} {
-		services, err := p.reg.GetService(name)
-		if err != nil {
-			return err
-		}
-		if len(services) != 1 || len(services[0].Nodes) != 1 {
-			return fmt.Errorf("expected one running node for %s", name)
-		}
-		p.addresses = append(p.addresses, services[0].Nodes[0].Address)
-	}
-	return p.startErr
-}
-
 func TestMesaRPCShutdown(t *testing.T) {
 	for _, mode := range []string{"rollback", "deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			reg := registry.NewMemoryRegistry()
-			var servers []transport.Server
-			for _, name := range []string{"gateway", "orders"} {
-				s := micro.NewMicroServer(micro.WithRegistry(reg), micro.WithServiceScheme(micro.ServiceScheme{Name: name}))
-				if err := s.RegisterHandler(func(svc goMicro.Service) error {
-					return svc.Server().Init(server.Address("127.0.0.1:0"))
-				}); err != nil {
-					t.Fatal(err)
-				}
-				servers = append(servers, s)
-			}
-			probe := &rpcStartupProbe{reg: reg}
+			var reg discovery.Memory
+			probe := &lifecycleServer{}
 			if mode == "rollback" {
 				probe.startErr = errors.New("failed after starting RPC")
 			} else {
 				probe.stopWait = make(chan struct{})
 			}
-			m, err := New(WithServers(append(servers, probe)...))
+			m, err := New(WithWegoRPCRegistry(&reg), WithServers(probe))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := m.RemoteClient(); err != nil {
+			for _, name := range []string{"orders", "gateway"} {
+				if err := m.RegisterRPC(name, mesaEcho()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.RPCClient(); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -537,33 +508,36 @@ func TestMesaRPCShutdown(t *testing.T) {
 			if err := m.Shutdown(ctx); (mode == "rollback" && err != nil) || (mode == "deadline" && !errors.Is(err, context.DeadlineExceeded)) {
 				t.Fatalf("repeated shutdown: %v", err)
 			}
-			if m.State() != StateStopped || len(probe.addresses) != 2 {
-				t.Fatalf("unexpected state %v, addresses %v", m.State(), probe.addresses)
+			if m.State() != StateStopped {
+				t.Fatal(m.State())
 			}
-			for i, addr := range probe.addresses {
-				if _, err := servers[i].(*micro.Service).RemoteClient(); !errors.Is(err, micro.ErrStopped) {
-					t.Fatalf("client %d: %v", i, err)
-				}
-				l, err := net.Listen("tcp", addr)
-				if err != nil {
-					t.Fatal(err)
-				}
-				l.Close()
+			if _, err := m.RPCClient(); !errors.Is(err, direct.ErrClosed) {
+				t.Fatal(err)
 			}
-			// An exhausted shutdown budget closes the listeners immediately.
-			// The registry can finish deregistration after Shutdown returns.
-			for {
-				services, err := reg.ListServices()
-				if err != nil {
-					t.Fatal(err)
+			l, err := net.Listen("tcp", m.native.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.Close()
+			observer, err := direct.NewServiceClient(&reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer observer.Close()
+			for _, name := range []string{"orders", "gateway"} {
+				for {
+					nodes, err := observer.Instances(ctx, name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(nodes) == 0 {
+						break
+					}
+					if mode != "deadline" || ctx.Err() != nil {
+						t.Fatalf("residual services %v", nodes)
+					}
+					time.Sleep(time.Millisecond)
 				}
-				if len(services) == 0 {
-					break
-				}
-				if mode != "deadline" || ctx.Err() != nil {
-					t.Fatalf("residual services %v", services)
-				}
-				time.Sleep(time.Millisecond)
 			}
 		})
 	}

@@ -7,9 +7,9 @@ import (
 	"github.com/Jinchenyuan/wego/logger"
 	"github.com/Jinchenyuan/wego/pubsub"
 	"github.com/Jinchenyuan/wego/reminder"
+	"github.com/Jinchenyuan/wego/rpc/direct"
 	"github.com/Jinchenyuan/wego/telemetry"
 	"github.com/Jinchenyuan/wego/transport"
-	"github.com/Jinchenyuan/wego/transport/micro"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -90,7 +90,10 @@ type options struct {
 
 	components ComponentsConfig
 
-	serviceScheme micro.ServiceScheme
+	rpc            RPCConfig
+	nativeRegistry RPCRegistry
+	registrySet    bool
+	nativeOptions  []direct.Option
 
 	profile Profile
 }
@@ -105,9 +108,9 @@ func WithTelemetry(cfg telemetry.Config) Options {
 	return func(o *options) { o.Telemetry = cfg }
 }
 
-func WithServiceScheme(scheme micro.ServiceScheme) Options {
+func WithServiceScheme(scheme ServiceScheme) Options {
 	return func(o *options) {
-		o.serviceScheme = scheme
+		o.rpc.Service = scheme
 	}
 }
 

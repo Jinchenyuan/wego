@@ -1,0 +1,63 @@
+micro get 32 100000
+Showing nodes accounting for 1520.66MB, 60.43% of 2516.45MB total
+Dropped 178 nodes (cum <= 12.58MB)
+Showing top 10 nodes out of 109
+      flat  flat%   sum%        cum   cum%
+  404.54MB 16.08% 16.08%   404.54MB 16.08%  bufio.NewWriterSize
+  263.26MB 10.46% 26.54%   263.26MB 10.46%  go-micro.dev/v5/internal/util/socket.New (inline)
+  214.10MB  8.51% 35.05%   226.10MB  8.98%  net/textproto.readMIMEHeader
+  109.56MB  4.35% 39.40%   187.58MB  7.45%  go-micro.dev/v5/transport.(*httpTransportSocket).sendHTTP1
+  109.53MB  4.35% 43.75%   761.92MB 30.28%  go-micro.dev/v5/server.(*rpcServer).ServeConn
+   92.04MB  3.66% 47.41%    92.04MB  3.66%  io.ReadAll
+   92.04MB  3.66% 51.07%   310.62MB 12.34%  go-micro.dev/v5/transport.(*httpTransportSocket).recvHTTP1
+   89.51MB  3.56% 54.62%   180.03MB  7.15%  go-micro.dev/v5/client.(*rpcClient).call
+   76.04MB  3.02% 57.65%   260.11MB 10.34%  go-micro.dev/v5/transport.(*httpTransportClient).Recv
+   70.04MB  2.78% 60.43%    70.04MB  2.78%  go-micro.dev/v5/metadata.FromContext
+
+wego get 32 100000
+Showing nodes accounting for 243.03MB, 78.68% of 308.87MB total
+Dropped 80 nodes (cum <= 1.54MB)
+Showing top 10 nodes out of 60
+      flat  flat%   sum%        cum   cum%
+   48.01MB 15.54% 15.54%   102.01MB 33.03%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+      38MB 12.30% 27.85%    47.50MB 15.38%  go.opentelemetry.io/otel/internal/global.(*tracer).newSpan
+      32MB 10.36% 38.21%       51MB 16.51%  context.WithDeadlineCause
+      29MB  9.39% 47.60%    38.50MB 12.47%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+   24.01MB  7.77% 55.37%    24.01MB  7.77%  github.com/Jinchenyuan/wego/rpc/internal/protocol.scanMetadata
+      19MB  6.15% 61.52%       19MB  6.15%  time.newTimer
+   18.50MB  5.99% 67.51%       42MB 13.60%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+   13.50MB  4.37% 71.88%    13.50MB  4.37%  github.com/Jinchenyuan/wego/telemetry.(*Registry).BeginRPC
+   11.50MB  3.72% 75.61%    11.50MB  3.72%  context.(*cancelCtx).Done
+    9.50MB  3.08% 78.68%     9.50MB  3.08%  context.WithValue
+
+micro rows 4 8000
+Showing nodes accounting for 5556.56MB, 96.80% of 5740.13MB total
+Dropped 179 nodes (cum <= 28.70MB)
+Showing top 10 nodes out of 55
+      flat  flat%   sum%        cum   cum%
+ 2168.04MB 37.77% 37.77%  2168.04MB 37.77%  io.ReadAll
+ 2010.59MB 35.03% 72.80%  2010.59MB 35.03%  bytes.growSlice
+  518.37MB  9.03% 81.83%   644.37MB 11.23%  github.com/Jinchenyuan/wego/examples/remote/internal/detail._DetailsDecodeDetailedOrder
+  502.65MB  8.76% 90.58%  1147.01MB 19.98%  github.com/Jinchenyuan/wego/transport/micro.(*rpcJSONCodec).ReadBody
+     126MB  2.20% 92.78%      126MB  2.20%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONReader).String
+  117.34MB  2.04% 94.82%   117.34MB  2.04%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONWriter).Raw
+   61.94MB  1.08% 95.90%    61.94MB  1.08%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONWriter).String
+   35.13MB  0.61% 96.51%    35.13MB  0.61%  bufio.NewWriterSize
+   10.50MB  0.18% 96.70%  1130.12MB 19.69%  go-micro.dev/v5/server.(*rpcServer).ServeConn
+       6MB   0.1% 96.80%  1107.45MB 19.29%  go-micro.dev/v5/transport.(*httpTransportClient).Recv
+
+wego rows 4 8000
+Showing nodes accounting for 728.47MB, 95.90% of 759.63MB total
+Dropped 124 nodes (cum <= 3.80MB)
+Showing top 10 nodes out of 40
+      flat  flat%   sum%        cum   cum%
+  505.99MB 66.61% 66.61%   629.99MB 82.93%  github.com/Jinchenyuan/wego/examples/remote/internal/detail._DetailsDecodeDetailedOrder
+     124MB 16.32% 82.93%      124MB 16.32%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONReader).String
+   33.99MB  4.47% 87.41%    33.99MB  4.47%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONWriter).String
+   29.75MB  3.92% 91.32%    29.75MB  3.92%  github.com/Jinchenyuan/wego/internal/fastjson.(*JSONWriter).Raw
+   20.74MB  2.73% 94.05%    20.74MB  2.73%  slices.Grow[go.shape.[]uint8,go.shape.uint8]
+       4MB  0.53% 94.58%        4MB  0.53%  context.(*cancelCtx).Done
+       3MB  0.39% 94.98%     6.50MB  0.86%  github.com/Jinchenyuan/wego/rpc/observe.Tracing.func1
+       3MB  0.39% 95.37%   342.29MB 45.06%  github.com/Jinchenyuan/wego/rpc/direct.(*Pool).call
+    2.50MB  0.33% 95.70%   355.29MB 46.77%  github.com/Jinchenyuan/wego/examples/remote/internal/detail.(*_DetailsWegoProxy).Preview
+    1.50MB   0.2% 95.90%        4MB  0.53%  context.WithDeadlineCause
