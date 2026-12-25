@@ -29,7 +29,7 @@ def main():
         sys.exit("usage: python3 compare_p0.py BEFORE.test NEW.csv [--steady|--large]")
     mode = sys.argv[3] if len(sys.argv) == 4 else None
     before = Path(sys.argv[1]).resolve(strict=True)
-    os.environ.update(GOMAXPROCS="4", GOTOOLCHAIN="go1.25.0")
+    os.environ["GOMAXPROCS"] = "4"
     for name in list(os.environ):
         if name.startswith("ETCD_"):
             del os.environ[name]

@@ -688,7 +688,7 @@ return c.Unmarshal(body, &result)
 
 ## Verification
 
-Run from the repository root with Go 1.25 or later.
+Run from the repository root with Go 1.26 or later.
 
 ```sh
 go test ./rpc/...

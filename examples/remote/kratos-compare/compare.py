@@ -1,4 +1,4 @@
-"""Run in this module with Python 3, Go 1.25.0 and a local etcd executable."""
+"""Run in this module with Python 3, Go 1.26+ and a local etcd executable."""
 import csv
 import os
 from pathlib import Path
@@ -86,7 +86,7 @@ def profiles(bins, endpoint, tmp, out):
 def main():
     if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[1] == "--connections"):
         sys.exit("usage: python3 compare.py NEW.csv|NEW.txt|--race|--connections NEW.csv")
-    os.environ.update(GOMAXPROCS="4", GOTOOLCHAIN="go1.25.0")
+    os.environ["GOMAXPROCS"] = "4"
     for name in list(os.environ):
         if name.startswith("ETCD_"):
             del os.environ[name]

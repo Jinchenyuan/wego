@@ -182,11 +182,11 @@ Kratos 使用[官方 gRPC 传输](https://go-kratos.dev/docs/component/transport
 
 校验覆盖 7 种配置各 10 类负载，竞态检测全部通过。竞态组使用 4 并发、每窗口 80 次调用，与正式性能数据分开。两套模块的 go test 和 go vet 均通过。
 
-从当前项目根目录运行以下命令，需要 Linux、Go、Python 3 和 etcd。若 etcd 不在 PATH 中，设置 WEGO_ETCD_BIN 为其可执行文件路径。输出路径必须是新文件。仓库已包含生成代码。
+从当前项目根目录运行以下命令，需要 Linux、Go 1.26 或更高版本、Python 3 和 etcd。上表保留原始测试数据，当前依赖版本以 go.mod 为准。若 etcd 不在 PATH 中，设置 WEGO_ETCD_BIN 为其可执行文件路径。输出路径必须是新文件。仓库已包含生成代码。
 
 ```sh
 cd examples/remote/kratos-compare
-export GOTOOLCHAIN=go1.25.0 GOMAXPROCS=4
+export GOMAXPROCS=4
 python3 compare.py /tmp/kratos-samples.csv
 python3 compare.py --connections /tmp/kratos-connections.csv
 python3 summarize.py /tmp/kratos-samples.csv /tmp/kratos-connections.csv > /tmp/kratos-summary.csv
