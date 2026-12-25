@@ -1,0 +1,60 @@
+wego get 128 150000
+Showing nodes accounting for 260.03MB, 91.93% of 282.86MB total
+Dropped 47 nodes (cum <= 1.41MB)
+Showing top 10 nodes out of 60
+      flat  flat%   sum%        cum   cum%
+   79.01MB 27.93% 27.93%   182.52MB 64.53%  context.WithDeadlineCause
+   49.51MB 17.50% 45.43%    49.51MB 17.50%  time.newTimer
+   39.51MB 13.97% 59.40%    54.01MB 19.09%  context.(*cancelCtx).propagateCancel
+   33.50MB 11.84% 71.24%    33.50MB 11.84%  context.(*cancelCtx).Done
+   20.50MB  7.25% 78.49%    69.51MB 24.57%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+      11MB  3.89% 82.38%   139.02MB 49.15%  github.com/Jinchenyuan/wego/rpc.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+    8.50MB  3.01% 85.39%     8.50MB  3.01%  container/list.(*List).insertValue (inline)
+       8MB  2.83% 88.22%        8MB  2.83%  github.com/Jinchenyuan/wego/examples/remote/rpcx-compare.adapt[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+       7MB  2.47% 90.69%        7MB  2.47%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+    3.50MB  1.24% 91.93%     3.50MB  1.24%  github.com/Jinchenyuan/wego/rpc/direct.(*config).callOptions
+rpcx get 128 150000
+Showing nodes accounting for 304.54MB, 84.40% of 360.82MB total
+Dropped 37 nodes (cum <= 1.80MB)
+Showing top 10 nodes out of 42
+      flat  flat%   sum%        cum   cum%
+   68.51MB 18.99% 18.99%    68.51MB 18.99%  github.com/smallnest/rpcx/protocol.NewMessage (inline)
+   56.51MB 15.66% 34.65%    62.01MB 17.19%  github.com/smallnest/rpcx/share.NewContext
+   49.51MB 13.72% 48.37%    49.51MB 13.72%  github.com/smallnest/rpcx/share.WithValue
+   26.50MB  7.35% 55.71%   131.02MB 36.31%  github.com/smallnest/rpcx/client.(*Client).call
+   23.50MB  6.51% 62.23%    85.51MB 23.70%  github.com/smallnest/rpcx/client.(*Client).Go
+   22.50MB  6.24% 68.46%       39MB 10.81%  context.WithDeadlineCause
+   16.50MB  4.57% 73.04%    16.50MB  4.57%  time.newTimer
+   15.50MB  4.30% 77.33%    49.50MB 13.72%  github.com/smallnest/rpcx/server.(*Server).processOneRequest
+   14.50MB  4.02% 81.35%    14.50MB  4.02%  context.(*cancelCtx).Done
+      11MB  3.05% 84.40%       11MB  3.05%  github.com/smallnest/rpcx/protocol.(*Message).Decode
+wego raw64 4 8000
+Showing nodes accounting for 1141.60MB, 98.57% of 1158.13MB total
+Dropped 50 nodes (cum <= 5.79MB)
+Showing top 10 nodes out of 34
+      flat  flat%   sum%        cum   cum%
+ 1006.36MB 86.90% 86.90%  1006.36MB 86.90%  google.golang.org/protobuf/internal/impl.consumeBytesNoZero
+   66.46MB  5.74% 92.63%    66.46MB  5.74%  google.golang.org/protobuf/proto.MarshalOptions.marshal
+   63.78MB  5.51% 98.14%    63.78MB  5.51%  slices.Grow[go.shape.[]uint8,go.shape.uint8] (inline)
+    4.50MB  0.39% 98.53%        7MB   0.6%  context.WithDeadlineCause
+    0.50MB 0.043% 98.57%    43.23MB  3.73%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+         0     0% 98.57%        7MB   0.6%  context.WithDeadline (inline)
+         0     0% 98.57%   521.86MB 45.06%  github.com/Jinchenyuan/wego/examples/remote/internal/bench.measureMesa.func1
+         0     0% 98.57%   526.65MB 45.47%  github.com/Jinchenyuan/wego/examples/remote/rpcx-compare.TestTransport.func1
+         0     0% 98.57%   523.65MB 45.21%  github.com/Jinchenyuan/wego/examples/remote/rpcx-compare.bind[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Data []uint8 "protobuf:\"bytes,1,opt,name=data,proto3\" json:\"data,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+         0     0% 98.57%   523.65MB 45.21%  github.com/Jinchenyuan/wego/examples/remote/rpcx-compare.workload.func3
+rpcx raw64 4 8000
+Showing nodes accounting for 4399.60MB, 99.59% of 4417.60MB total
+Dropped 59 nodes (cum <= 22.09MB)
+Showing top 10 nodes out of 20
+      flat  flat%   sum%        cum   cum%
+ 1141.10MB 25.83% 25.83%  1141.10MB 25.83%  google.golang.org/protobuf/proto.MarshalOptions.marshal
+ 1139.49MB 25.79% 51.63%  1139.49MB 25.79%  github.com/smallnest/rpcx/util.(*LimitedPool).Get
+ 1122.88MB 25.42% 77.04%  1122.88MB 25.42%  github.com/smallnest/rpcx/protocol.(*Message).Decode
+  994.12MB 22.50% 99.55%   994.12MB 22.50%  google.golang.org/protobuf/internal/impl.consumeBytesNoZero
+    1.50MB 0.034% 99.58%  1675.47MB 37.93%  github.com/smallnest/rpcx/server.(*Server).processOneRequest
+    0.50MB 0.011% 99.59%   557.20MB 12.61%  github.com/smallnest/rpcx/server.(*Server).serveConn
+         0     0% 99.59%  1060.59MB 24.01%  github.com/smallnest/rpcx/client.(*Client).input
+         0     0% 99.59%  1115.34MB 25.25%  github.com/smallnest/rpcx/client.(*Client).send
+         0     0% 99.59%   994.12MB 22.50%  github.com/smallnest/rpcx/codec.PBCodec.Decode
+         0     0% 99.59%  1141.10MB 25.83%  github.com/smallnest/rpcx/codec.PBCodec.Encode

@@ -45,6 +45,25 @@ Compare rows within each codec. The archived [JSON benchmark](examples/remote/me
 used each transport's default pool settings. The [Protobuf benchmark](examples/remote/kratos-compare/p1/README.md)
 used up to two TCP connections for Wego RPC and two gRPC channels for Kratos.
 
+#### Direct Protobuf calls with rpcx and Kitex
+
+Two separate tests measured order lookups over loopback TCP without service discovery.
+Both used Go 1.27.1 and `GOMAXPROCS=4`. The table shows the median of six runs
+per configuration. Compare each framework with the Wego RPC row directly below it.
+The two connection counts correspond to 32 and 128 concurrent callers.
+
+| Transport | TCP connections (32 / 128) | QPS at 32 callers | p99 (ms) | QPS at 128 callers | p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [rpcx v1.9.4](examples/remote/rpcx-compare/README.md) | 2 / 2 | 149,599 | 0.719 | 169,307 | 1.961 |
+| Wego RPC | 2 / 2 | 184,129 | 0.706 | 277,628 | 1.369 |
+| [Kitex v0.16.4](examples/remote/kitex-compare/README.md) (TTHeader Framed) | 32 / 128 | 208,839 | 0.499 | 190,428 | 2.202 |
+| Wego RPC | 2 / 2 | 184,636 | 0.512 | 271,821 | 1.443 |
+
+At 128 callers, Wego RPC handled 64% more calls per second than rpcx and 43% more
+than Kitex in their respective tests. At 32 callers, Kitex handled more calls per
+second when Wego RPC used two connections. In a [follow-up test](examples/remote/kitex-compare/pool.csv),
+Wego RPC reached 207,553 QPS with four connections, close to Kitex's 205,984 QPS.
+
 ## Wego RPC with Mesa
 
 Wego RPC is the only built-in RPC transport. Configure discovery with

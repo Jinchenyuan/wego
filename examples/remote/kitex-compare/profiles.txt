@@ -1,0 +1,60 @@
+wego get 128 150000
+Showing nodes accounting for 246.03MB, 91.76% of 268.13MB total
+Dropped 52 nodes (cum <= 1.34MB)
+Showing top 10 nodes out of 57
+      flat  flat%   sum%        cum   cum%
+   70.01MB 26.11% 26.11%   165.02MB 61.54%  context.WithDeadlineCause
+   43.50MB 16.23% 42.33%    43.50MB 16.23%  time.newTimer
+      38MB 14.17% 56.51%       38MB 14.17%  context.(*cancelCtx).Done
+   32.01MB 11.94% 68.44%    51.51MB 19.21%  context.(*cancelCtx).propagateCancel
+      22MB  8.21% 76.65%    62.51MB 23.31%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+   12.50MB  4.66% 81.31%    12.50MB  4.66%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare.startWego.func1
+      12MB  4.48% 85.79%   133.02MB 49.61%  github.com/Jinchenyuan/wego/rpc.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+    8.50MB  3.17% 88.96%     8.50MB  3.17%  github.com/Jinchenyuan/wego/rpc.NewMethod[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Value string "protobuf:\"bytes,1,opt,name=value,proto3\" json:\"value,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 },go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Id string "protobuf:\"bytes,1,opt,name=id,proto3\" json:\"id,omitempty\""; Status string "protobuf:\"bytes,2,opt,name=status,proto3\" json:\"status,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func1
+       4MB  1.49% 90.45%        4MB  1.49%  sync.(*WaitGroup).Go
+    3.50MB  1.31% 91.76%     3.50MB  1.31%  github.com/Jinchenyuan/wego/rpc/internal/protocol.DecodeRequestMetadata.func1
+kitex get 128 150000
+Showing nodes accounting for 178.57MB, 79.96% of 223.31MB total
+Dropped 79 nodes (cum <= 1.12MB)
+Showing top 10 nodes out of 138
+      flat  flat%   sum%        cum   cum%
+   31.50MB 14.11% 14.11%    31.50MB 14.11%  time.newTimer
+   28.50MB 12.76% 26.87%    28.50MB 12.76%  github.com/cloudwego/kitex/client.newTimeoutContext
+   24.50MB 10.97% 37.84%       41MB 18.36%  context.WithDeadlineCause
+   22.50MB 10.08% 47.92%    22.50MB 10.08%  context.WithValue
+   21.50MB  9.63% 57.55%    36.50MB 16.35%  time.NewTimer
+      17MB  7.61% 65.16%       17MB  7.61%  context.(*cancelCtx).Done
+      15MB  6.72% 71.88%       15MB  6.72%  github.com/bytedance/gopkg/cloud/metainfo.newBackwardCtxValues (inline)
+       8MB  3.58% 75.46%        8MB  3.58%  github.com/cloudwego/prutal/internal/wire.UnsafeAppendString
+    6.05MB  2.71% 78.17%     6.05MB  2.71%  github.com/bytedance/gopkg/lang/dirtmake.Bytes
+       4MB  1.79% 79.96%    31.50MB 14.11%  github.com/cloudwego/kitex/pkg/remote/bound.(*transMetaHandler).OnMessage
+wego raw64 4 8000
+Showing nodes accounting for 1063.69MB, 98.23% of 1082.88MB total
+Dropped 83 nodes (cum <= 5.41MB)
+Showing top 10 nodes out of 36
+      flat  flat%   sum%        cum   cum%
+ 1031.89MB 95.29% 95.29%  1031.89MB 95.29%  google.golang.org/protobuf/internal/impl.consumeBytesNoZero
+   15.01MB  1.39% 96.68%    15.01MB  1.39%  google.golang.org/protobuf/proto.MarshalOptions.marshal
+   11.79MB  1.09% 97.77%    11.79MB  1.09%  slices.Grow[go.shape.[]uint8,go.shape.uint8] (inline)
+       3MB  0.28% 98.04%        7MB  0.65%  context.WithDeadlineCause
+    1.50MB  0.14% 98.18%     7.90MB  0.73%  github.com/Jinchenyuan/wego/rpc/direct.(*muxConn).readRequest
+    0.50MB 0.046% 98.23%   520.87MB 48.10%  github.com/Jinchenyuan/wego/rpc.BindProtobuf[go.shape.struct { github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.state google.golang.org/protobuf/internal/impl.MessageState "protogen:\"open.v1\""; Data []uint8 "protobuf:\"bytes,1,opt,name=data,proto3\" json:\"data,omitempty\""; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.unknownFields []uint8; github.com/Jinchenyuan/wego/examples/remote/kratos-compare/pb.sizeCache int32 }].func2
+         0     0% 98.23%        7MB  0.65%  context.WithDeadline (inline)
+         0     0% 98.23%   519.11MB 47.94%  github.com/Jinchenyuan/wego/examples/remote/internal/bench.measureMesa.func1
+         0     0% 98.23%   523.37MB 48.33%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare.TestTransport.func1
+         0     0% 98.23%   520.87MB 48.10%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare.startWego.func7
+kitex raw64 4 8000
+Showing nodes accounting for 2195.87MB, 98.97% of 2218.74MB total
+Dropped 111 nodes (cum <= 11.09MB)
+Showing top 10 nodes out of 55
+      flat  flat%   sum%        cum   cum%
+ 1128.77MB 50.87% 50.87%  1128.77MB 50.87%  github.com/cloudwego/prutal/internal/wire.UnsafeAppendString
+  981.36MB 44.23% 95.10%   981.36MB 44.23%  github.com/cloudwego/prutal/internal/prutal.(*Decoder).Malloc
+   85.74MB  3.86% 98.97%    85.74MB  3.86%  github.com/bytedance/gopkg/lang/dirtmake.Bytes
+         0     0% 98.97%   579.90MB 26.14%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare/kitex_gen/pb/orders.(*EchoArgs).Marshal
+         0     0% 98.97%   494.14MB 22.27%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare/kitex_gen/pb/orders.(*EchoArgs).Unmarshal
+         0     0% 98.97%   550.45MB 24.81%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare/kitex_gen/pb/orders.(*EchoResult).Marshal
+         0     0% 98.97%   487.72MB 21.98%  github.com/Jinchenyuan/wego/examples/remote/kitex-compare/kitex_gen/pb/orders.(*EchoResult).Unmarshal
+         0     0% 98.97%    85.74MB  3.86%  github.com/bytedance/gopkg/lang/mcache.Malloc
+         0     0% 98.97%    85.74MB  3.86%  github.com/bytedance/gopkg/lang/mcache.init.0.func1
+         0     0% 98.97%  1047.09MB 47.19%  github.com/bytedance/gopkg/util/gopool.(*worker).run.func1
