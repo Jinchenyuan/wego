@@ -39,6 +39,9 @@ func TestMesaRPCConfig(t *testing.T) {
 	if _, err := plain.RPCClient(); !errors.Is(err, ErrWegoRPCNotConfigured) {
 		t.Fatal(err)
 	}
+	if _, err := plain.RPCHealth(t.Context(), "orders", ""); !errors.Is(err, ErrWegoRPCNotConfigured) {
+		t.Fatal(err)
+	}
 	if err := plain.RegisterRPC("orders", mesaEcho()); !errors.Is(err, ErrWegoRPCNotConfigured) {
 		t.Fatal(err)
 	}
@@ -66,6 +69,9 @@ func TestMesaRPCConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.Call(t.Context(), "orders", "echo", 1, new(int)); !errors.Is(err, direct.ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := m.RPCHealth(t.Context(), "orders", "echo"); !errors.Is(err, direct.ErrClosed) {
 		t.Fatal(err)
 	}
 }

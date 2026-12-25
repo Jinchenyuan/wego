@@ -41,7 +41,7 @@ func Target(ctx context.Context) string {
 
 // ByID routes only to the target specified by WithTarget. It never falls
 // back to another instance when the requested node is missing or unhealthy.
-func ByID() Selector { return balance.Route(byID) }
+func ByID() Selector { return balance.Route{Name: "by_id", Pick: byID} }
 
 func byID(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
 	if err := ctx.Err(); err != nil {
@@ -64,7 +64,7 @@ func byID(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, 
 
 // ConsistentHash uses rendezvous hashing of the key from WithHashKey and
 // the stable instance ID. Removing a node remaps only its own keys.
-func ConsistentHash() Selector { return balance.Route(consistentHash) }
+func ConsistentHash() Selector { return balance.Route{Name: "consistent_hash", Pick: consistentHash} }
 
 func consistentHash(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
 	if err := ctx.Err(); err != nil {

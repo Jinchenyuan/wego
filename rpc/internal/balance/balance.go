@@ -126,10 +126,13 @@ func (b *Builtin) Select(ctx context.Context, nodes []discovery.Instance) (disco
 
 // Route identifies a trusted read-only routing function that needs caller
 // context but no per-node load or mutable policy state.
-type Route func(context.Context, []discovery.Instance) (discovery.Instance, error)
+type Route struct {
+	Name string
+	Pick func(context.Context, []discovery.Instance) (discovery.Instance, error)
+}
 
 func (f Route) Select(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
-	return f(ctx, nodes)
+	return f.Pick(ctx, nodes)
 }
 
 // Info is local to a single selection. It is never transmitted on the wire.

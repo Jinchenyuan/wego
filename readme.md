@@ -169,6 +169,12 @@ Generated handlers hide unexpected error details. A call shares one timeout
 across discovery, queueing, dialing and I/O. Wego RPC never retries a
 submitted request. Handlers should honor `ctx.Done()`.
 
+For services with multiple providers, combine [adaptive routing](rpc/README.md#adaptive-routing)
+with [outlier detection](rpc/README.md#optional-outlier-detection) on the caller.
+Inspect the local view with `m.RPCHealth(ctx, "orders", "OrdersRemoteHandler.Get")`.
+Add `wego.WithWegoRPCRoutingTelemetry()` to enable
+[routing counters and trace annotations](rpc/README.md#routing-diagnostics).
+
 ## Standalone Wego RPC proxies
 
 Use `-transport wego` for an independent TCP client and server. Register

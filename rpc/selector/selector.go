@@ -4,6 +4,7 @@ package selector
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/rpc/internal/balance"
@@ -45,3 +46,30 @@ func WeightedRoundRobin() Selector { return &balance.Builtin{Policy: balance.Wei
 // LeastInFlight favors the instance with the fewest assigned calls.
 // Round robin breaks ties.
 func LeastInFlight() Selector { return &balance.Builtin{Policy: balance.LeastInFlight} }
+
+// P2C samples two eligible instances uniformly and selects the one with
+// fewer in-flight calls. It ignores registry weights.
+func P2C() Selector { return balance.Choices{} }
+
+// AdaptiveOption configures the latency-aware two-choice selector.
+type AdaptiveOption func(*adaptiveConfig)
+type adaptiveConfig struct{ decay time.Duration }
+
+// WithDecay sets the Peak EWMA time constant. Nonpositive values use 10s.
+func WithDecay(decay time.Duration) AdaptiveOption {
+	return func(c *adaptiveConfig) { c.decay = decay }
+}
+
+// Adaptive uses per-method Peak EWMA latency and instance load on a
+// ServiceClient. Standalone Select falls back to P2C. Outlier detection
+// is independent and can be enabled with direct.WithOutlierDetection.
+func Adaptive(opts ...AdaptiveOption) Selector {
+	var c adaptiveConfig
+	for _, opt := range opts {
+		opt(&c)
+	}
+	if c.decay <= 0 {
+		c.decay = 10 * time.Second
+	}
+	return balance.Choices{Decay: c.decay}
+}

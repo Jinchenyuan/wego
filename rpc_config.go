@@ -60,6 +60,12 @@ func WithWegoRPCRegistry(r RPCRegistry) Options {
 	return func(o *options) { o.nativeRegistry = r; o.registrySet = true }
 }
 
+// WithWegoRPCRoutingTelemetry records discovery client routing metrics and
+// annotates existing client spans. An explicit routing observer overrides it.
+func WithWegoRPCRoutingTelemetry() Options {
+	return func(o *options) { o.routingTelemetry = true }
+}
+
 // WithWegoRPCOptions passes native options to the client and mux server.
 // Mesa owns registry selection and appends its registry last.
 func WithWegoRPCOptions(opts ...direct.Option) Options {

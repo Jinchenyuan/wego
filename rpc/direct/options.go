@@ -34,6 +34,9 @@ func (e *Error) Error() string {
 }
 
 type config struct {
+	routing                               RoutingObserver
+	decay                                 time.Duration // Set by NewServiceClient only for Adaptive.
+	outliers                              *outlierConfig
 	clientChain, serverChain              []rpc.Interceptor
 	selector                              selector.Selector
 	selectorSet                           bool

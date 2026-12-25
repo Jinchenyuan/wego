@@ -216,6 +216,65 @@ Run the integration tests against an isolated etcd endpoint.
 WEGO_TEST_ETCD=127.0.0.1:2379 go test -race -count=1 ./rpc/discovery/etcd ./examples/rpc
 ```
 
+### Optional outlier detection
+
+Enable `direct.WithOutlierDetection()` on a discovery client to isolate
+unresponsive methods and limit recovery traffic. This works with all
+selectors and needs no server changes or proxy regeneration.
+
+```go
+// These are the defaults when the detector is enabled.
+detect := direct.WithOutlierDetection(
+    direct.WithFailureThreshold(3),
+    direct.WithInitialCooldown(500*time.Millisecond),
+    direct.WithMaxCooldown(30*time.Second),
+    direct.WithHalfOpenRequests(1),
+    direct.WithSuccessThreshold(2),
+)
+client, err := direct.NewServiceClient(registry, detect)
+if err != nil { return err }
+defer client.Close()
+```
+
+For Mesa, pass the option through the caller’s RPC configuration.
+
+```go
+caller, err := wego.New(
+    wego.WithWegoRPCRegistry(registry),
+    wego.WithWegoRPCOptions(direct.WithOutlierDetection()),
+)
+if err != nil { return err }
+defer caller.Shutdown(context.Background())
+```
+
+- Each client keeps its own state. A failed dial, broken connection or
+  heartbeat timeout isolates the instance across methods. Losing a socket
+  counts once even when many calls fail together.
+- Consecutive response timeouts isolate only the affected method on that
+  instance. For example, a slow `Orders.Get` leaves `Orders.Cancel` available.
+  Timeouts count after a successful batch write or when the peer reports
+  `deadline_exceeded`. Choose realistic deadlines. Client cancellation,
+  local queue expiry, codec errors and overload rejections are neutral.
+  Normal and application responses reset the consecutive timeout count.
+- After cooldown, an ordinary call selected for the instance probes it.
+  Each circuit admits one concurrent probe by default. Two successful
+  probes restore normal admission. A repeat failure doubles the cooldown
+  with ±20% jitter, capped at 30 seconds. There are no background probes,
+  automatic retries or changes to `Instances`. If all candidates are
+  isolated or their probe slots are full, calls return
+  `discovery.ErrUnavailable`. `ByID` never falls back to another ID.
+- Each instance retains up to 1,024 method states. New methods reclaim
+  idle healthy entries. If none are available, new methods still use
+  instance protection without individual timeout tracking. Changing an
+  address resets its history. Updating only the weight preserves it.
+- The optional `guard.CircuitBreaker` interceptor remains independent.
+  It can reject a whole service method before selection, including calls
+  to healthy instances and recovery probes. Leave it off when only local
+  outlier isolation is desired. Fixed-address clients and pools do not
+  select instances and are unaffected.
+
+See the [two-provider fault tests and performance comparison](../examples/remote/adaptive/README.md).
+
 ## Selectors
 
 Import `github.com/Jinchenyuan/wego/rpc/selector`. Set the policy once
@@ -229,6 +288,8 @@ have a fixed destination and do not use selection.
 | `selector.Random()` | Choose uniformly among eligible instances. |
 | `selector.WeightedRoundRobin()` | Smooth weighted round robin. Publish relative weights with `direct.WithWeight(3)` on a server. Zero and missing weights count as one. |
 | `selector.LeastInFlight()` | Choose the fewest outstanding calls from this client, including queued calls. Rotate on ties. |
+| `selector.P2C()` | Sample two distinct eligible instances uniformly and choose the one with fewer outstanding calls. |
+| `selector.Adaptive()` | Sample the same way, then compare recent method latency multiplied by instance load. |
 | `selector.ConsistentHash()` | Apply rendezvous hashing to the key from `selector.WithHashKey(ctx, key)` and each stable instance ID. |
 | `selector.ByID()` | Require the exact ID from `selector.WithTarget(ctx, id)`. An absent or cooling target never falls back to another node. |
 
@@ -254,6 +315,129 @@ hint. Missing values produce `selector.ErrMissingHashKey` or
 When an instance becomes ineligible, its keys move to other eligible
 instances. Use ByID if changing the destination would be incorrect.
 A missing target in a nonempty service returns `discovery.ErrUnavailable`.
+
+### Adaptive routing
+
+Use P2C for similarly fast replicas when comparing every instance would be
+expensive. Use Adaptive when a replica can remain connected but become
+slow, especially with too little concurrent traffic to expose a queue.
+Both policies ignore instance weights. Keep `WeightedRoundRobin` for
+configured traffic ratios and `ByID` for strict affinity.
+
+```go
+route := direct.WithSelector(selector.Adaptive(selector.WithDecay(10*time.Second)))
+detect := direct.WithOutlierDetection()
+client, err := direct.NewServiceClient(registry, route, detect)
+if err != nil { return err }
+defer client.Close()
+```
+
+For Mesa, use `wego.WithWegoRPCOptions(route, detect)`. Both policies
+can run without `detect`. Outlier detection independently limits traffic
+to failing instances. When the sampled pair contains an eligible half-open
+probe, it gets priority within the configured probe budget. Successful
+probes refresh the latency estimate. An expired request is never replayed.
+
+- Each service client tracks Peak EWMA separately per instance and method.
+  The score is the estimated latency times `1 + instance in-flight calls`.
+  Higher latencies raise the estimate immediately. Lower observations and
+  idle estimates decay exponentially. The default time constant is 10 seconds.
+  Shorter values follow changes faster but are more sensitive to noise.
+- The interval starts when the writer prepares the request and ends when
+  the reader delivers the response. It includes batching and network time.
+  Discovery, pool acquisition, request encoding and response decoding are
+  excluded. Successes and business responses supply latency samples.
+  A response timeout supplies a lower bound. Local cancellation, codec
+  errors and fast overload rejections supply no sample.
+- A fresh method gets a chance to collect its first sample. If that
+  sample is outstanding, a measured peer gets preference. Once both have
+  samples, one selection in 64 on average explores a random member of the
+  pair. Slow replicas can therefore still affect tail latency.
+- Adaptive shares the 1,024 method slots per instance with outlier
+  detection. At capacity, untracked names use in-flight comparison.
+  Calling `Select` directly or through a custom wrapper also uses P2C
+  because only a directly installed policy receives transport feedback.
+
+See the [routing experiments](../examples/remote/adaptive/routing.md)
+for comparisons under equal load, persistent slowness and timeouts.
+
+### Routing diagnostics
+
+Query the local view of a discovery client at any time. Mesa exposes the
+same snapshot through `m.RPCHealth(ctx, service, method)`. Use the wire
+method name from the generated proxy. Pass an empty method to read only
+instance-level information.
+
+```go
+nodes, err := client.HealthSnapshot(ctx, "orders", "OrdersRemoteHandler.Get")
+if err != nil { return err }
+for _, node := range nodes {
+    if node.Transport.State == direct.Open || node.Method.State == direct.Open {
+        fmt.Println(node.Instance.ID, node.Transport.RetryAt, node.Method.RetryAt)
+    }
+}
+```
+
+Like `Instances`, the query starts a watch if needed and returns an owned
+slice sorted by ID. It includes isolated providers. A read creates no pool
+or method record and consumes no probe slot. It takes the client lock for
+a scan of current providers, so use it for diagnostics outside the call path.
+
+- `InFlight` covers all methods. `MethodTracked` distinguishes an unseen or
+  evicted method from a tracked, healthy method. `PeakEWMA` is the decayed
+  latency at read time, before multiplying by load. A zero `LastSample`
+  means no latency has been recorded.
+- `Closed` admits calls normally. `Open` lasts until the jittered `RetryAt`.
+  `HalfOpen` means cooldown has expired. All probe slots may still be in
+  use. `Failures` counts current consecutive failures and resets on a trip.
+  `Probes` counts outstanding probes and `Successes` counts successful
+  probes toward recovery. Without outlier detection, transport state
+  reflects the client's basic connection backoff, without probe limits.
+
+Routing telemetry is off by default. In Mesa, add
+`wego.WithWegoRPCRoutingTelemetry()` alongside `wego.WithWegoRPCOptions(...)`.
+For standalone clients, install the observer directly.
+
+```go
+metrics := telemetry.NewRegistry()
+client, err := direct.NewServiceClient(registry,
+    direct.WithSelector(selector.Adaptive()),
+    direct.WithOutlierDetection(),
+    direct.WithClientInterceptor(observe.Tracing(provider)),
+    direct.WithRoutingObserver(observe.Routing(metrics)),
+)
+if err != nil { return err }
+defer client.Close()
+```
+
+The existing metrics handler exports these counters. Each has `service`
+and `method` labels. Transport events use an empty method. New routes
+over 1,024 pairs or names over 128 bytes share the `_other` bucket.
+
+| Counter | Additional labels | Meaning |
+| --- | --- | --- |
+| `wego_rpc_client_isolations_total` | `scope`, `reason` | Opened or reopened after a timeout, transport error, disconnect or heartbeat failure. |
+| `wego_rpc_client_probes_total` | `scope`, `result` | Completed probe with a success, failure or neutral result. |
+| `wego_rpc_client_recoveries_total` | `scope` | Circuit returned to closed. |
+| `wego_rpc_client_no_eligible_total` | none | Providers exist but isolation or exhausted probe slots exclude all of them. |
+
+Scope is `transport` or `method`. A single probe can exercise both circuits.
+A failed probe also counts as a new isolation. Empty discovery results and
+missing target IDs do not count as exhausted candidates.
+
+Recorded RPC client spans receive `wego.rpc.instance.id`, `wego.rpc.selector`,
+`wego.rpc.probe` and, when available, `wego.rpc.peak_ewma_ms` at selection.
+Call-related transitions add `wego.rpc.isolated`, `wego.rpc.recovered` or
+`wego.rpc.no_eligible` events. Socket and heartbeat notifications from I/O
+workers only contribute metrics. The observer creates no spans or workers.
+Instance IDs never appear in metric labels. Use opaque IDs suitable for
+tracing and restrict access to health snapshots, which include addresses.
+
+An explicit `direct.WithRoutingObserver` overrides Mesa's routing observer.
+Callbacks run synchronously outside client and pool locks. Keep them fast,
+concurrent-safe and independent of client shutdown. See the
+[multi-instance experiments](../examples/remote/adaptive/scale.md) for
+overhead and recovery measurements.
 
 ### Custom selection
 

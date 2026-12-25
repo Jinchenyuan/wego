@@ -37,6 +37,8 @@ type serviceState struct {
 	initialized bool
 	nodes       []*target
 	available   candidates
+	filtered    candidates
+	isolated    map[string]int // number of open method circuits among current targets
 	selection   balance.State
 	load        []int
 	err         error
@@ -44,12 +46,12 @@ type serviceState struct {
 }
 
 type target struct {
-	instance discovery.Instance
-	pool     *Pool
-	active   int
-	retired  bool
-	cooldown time.Duration
-	retryAt  time.Time
+	instance  discovery.Instance
+	pool      *Pool
+	active    int
+	retired   bool
+	transport circuit
+	methods   map[string]*methodState
 }
 
 func NewServiceClient(resolver discovery.Resolver, opts ...Option) (*ServiceClient, error) {
@@ -62,6 +64,9 @@ func NewServiceClient(resolver discovery.Resolver, opts ...Option) (*ServiceClie
 	}
 	if rpc.IsNil(cfg.selector) {
 		return nil, rpc.ErrInvalidClient
+	}
+	if choices, ok := cfg.selector.(balance.Choices); ok {
+		cfg.decay = choices.Decay
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &ServiceClient{resolver: resolver, cfg: cfg, ctx: ctx, cancel: cancel,
@@ -160,6 +165,11 @@ func (c *ServiceClient) update(name string, s *serviceState, items []discovery.I
 			continue
 		}
 		old.retired = true
+		for name, m := range old.methods {
+			if !m.retryAt.IsZero() {
+				s.recovered(name)
+			}
+		}
 		if old.active == 0 && old.pool != nil {
 			delete(c.pools, old.pool)
 			closePools = append(closePools, old.pool)
@@ -170,7 +180,7 @@ func (c *ServiceClient) update(name string, s *serviceState, items []discovery.I
 	}
 	slices.SortFunc(nodes, func(a, b *target) int { return strings.Compare(a.instance.ID, b.instance.ID) })
 	s.nodes = nodes
-	s.available = candidates{}
+	s.invalidate()
 	s.load = nil
 	s.err = nil
 	s.signal()
@@ -209,17 +219,33 @@ func (c *ServiceClient) Instances(ctx context.Context, service string) ([]discov
 	return out, nil
 }
 
-func (c *ServiceClient) release(s *serviceState, n *target, health nodeHealth) {
+func (c *ServiceClient) release(s *serviceState, n reservation, health nodeHealth) []RoutingEvent {
+	var events []RoutingEvent
 	c.mu.Lock()
 	n.active--
-	if health == nodeFailed {
+	if n.method != nil {
+		n.method.active--
+		if c.cfg.decay > 0 {
+			n.observe(c.cfg.decay, health)
+		}
+	}
+	report := c.cfg.routing != nil && !n.retired
+	if d := c.cfg.outliers; d != nil {
+		events = n.complete(s, d, health, report)
+	} else if health == nodeFailed {
+		if report && !time.Now().Before(n.transport.retryAt) {
+			events = append(events, RoutingEvent{Kind: RouteIsolated, Service: n.instance.Service, InstanceID: n.instance.ID, Scope: "transport", Reason: "transport_error"})
+		}
 		s.available = candidates{}
-		n.cooldown = min(3*time.Second, max(100*time.Millisecond, 2*n.cooldown))
-		n.retryAt = time.Now().Add(n.cooldown)
-	} else if health == nodeReached && !n.retryAt.IsZero() {
+		n.transport.cooldown = min(3*time.Second, max(100*time.Millisecond, 2*n.transport.cooldown))
+		n.transport.retryAt = time.Now().Add(n.transport.cooldown)
+	} else if health == nodeReached && !n.transport.retryAt.IsZero() {
 		s.available = candidates{}
-		n.cooldown = 0
-		n.retryAt = time.Time{}
+		n.transport.cooldown = 0
+		n.transport.retryAt = time.Time{}
+		if report {
+			events = n.transitions(events, "", false, &n.transport, health, "")
+		}
 	}
 	retire := n.retired && n.active == 0
 	c.mu.Unlock()
@@ -230,6 +256,7 @@ func (c *ServiceClient) release(s *serviceState, n *target, health nodeHealth) {
 		delete(c.pools, n.pool)
 		c.mu.Unlock()
 	}
+	return events
 }
 
 func (c *ServiceClient) Call(ctx context.Context, service, method string, req, rsp any, opts ...rpc.CallOption) (err error) {
@@ -257,8 +284,12 @@ func (c *ServiceClient) Call(ctx context.Context, service, method string, req, r
 		return err
 	}
 	var health nodeHealth
-	defer func() { c.release(s, n, health) }()
-	health, err = n.pool.call(ctx, service, method, req, rsp, o, until)
+	defer func() {
+		for _, e := range c.release(s, n, health) {
+			c.cfg.routing.emit(ctx, e)
+		}
+	}()
+	health, err = n.pool.call(ctx, service, method, req, rsp, o, until, &n.rtt)
 	return err
 }
 

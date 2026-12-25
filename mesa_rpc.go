@@ -30,6 +30,14 @@ func (m *Mesa) RPCClient() (rpc.Client, error) {
 	return m.native.client, nil
 }
 
+// RPCHealth returns the shared discovery client's local health snapshot.
+func (m *Mesa) RPCHealth(ctx context.Context, service, method string) ([]direct.InstanceHealth, error) {
+	if _, err := m.RPCClient(); err != nil {
+		return nil, err
+	}
+	return m.native.client.HealthSnapshot(ctx, service, method)
+}
+
 // RegisterRPC installs a complete native contract before Run. Multiple
 // services can share the listener, each with its own discovery registration.
 func (m *Mesa) RegisterRPC(service string, methods ...rpc.Method) error {
@@ -53,7 +61,7 @@ func (m *Mesa) configureRPC() error {
 	scheme := cfg.Service
 	// Applications without RPC configuration can run without a registry.
 	if m.etcdCtl == nil && !m.opts.registrySet {
-		if cfg != (RPCConfig{}) || len(m.opts.nativeOptions) != 0 {
+		if cfg != (RPCConfig{}) || len(m.opts.nativeOptions) != 0 || m.opts.routingTelemetry {
 			return ErrEtcdNotConfigured
 		}
 		return nil
@@ -72,6 +80,9 @@ func (m *Mesa) configureRPC() error {
 	}
 	hooks := []rpc.Interceptor{observe.Tracing(m.Telemetry.TracerProvider()), observe.Metrics(m.Metrics)}
 	opts := []direct.Option{direct.WithClientInterceptor(hooks...), direct.WithServerInterceptor(hooks...), direct.WithInstanceID(scheme.InstanceID)}
+	if m.opts.routingTelemetry {
+		opts = append(opts, direct.WithRoutingObserver(observe.Routing(m.Metrics)))
+	}
 	opts = append(opts, m.opts.nativeOptions...)
 	opts = append(opts, direct.WithRegistry(reg))
 	client, err := direct.NewServiceClient(reg, opts...)

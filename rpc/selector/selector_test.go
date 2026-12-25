@@ -24,7 +24,7 @@ func nodes(service string) []discovery.Instance {
 func TestSelectorInput(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	for _, s := range []selector.Selector{selector.RoundRobin(), selector.Random(), selector.WeightedRoundRobin(), selector.LeastInFlight(), selector.ByID(), selector.ConsistentHash()} {
+	for _, s := range []selector.Selector{selector.RoundRobin(), selector.Random(), selector.WeightedRoundRobin(), selector.LeastInFlight(), selector.P2C(), selector.Adaptive(), selector.ByID(), selector.ConsistentHash()} {
 		if _, err := s.Select(t.Context(), nil); !errors.Is(err, discovery.ErrNoInstances) {
 			t.Fatal(err)
 		}

@@ -16,64 +16,110 @@ type candidates struct {
 	targets []*target
 	nodes   []discovery.Instance
 	expires time.Time
+	method  string
+}
+
+// Unaffected methods keep sharing one snapshot during partial outages.
+// Retain at most one extra filtered slice pair regardless of method count.
+func (s *serviceState) invalidate() {
+	s.available, s.filtered = candidates{}, candidates{}
+}
+
+func (s *serviceState) recovered(name string) {
+	s.isolated[name]--
+	if s.isolated[name] == 0 {
+		delete(s.isolated, name)
+	}
 }
 
 // Rebuild only on membership/health changes or the earliest cooldown expiry.
-// Both selection and cache invalidation are protected by c.mu.
-func (s *serviceState) eligible() candidates {
-	cached := s.available
-	if cached.nodes != nil && (cached.expires.IsZero() || time.Now().Before(cached.expires)) {
-		return cached
+// The cache is protected by c.mu. Callers copy slice headers before unlocking.
+func (s *serviceState) eligible(method string, d *outlierConfig) *candidates {
+	set := &s.available
+	filtered := len(s.isolated) > 0 && s.isolated[method] != 0
+	if filtered {
+		set = &s.filtered
+	}
+	if set.nodes != nil && (!filtered || set.method == method) && (set.expires.IsZero() || time.Now().Before(set.expires)) {
+		return set
 	}
 	now := time.Now()
-	next := candidates{
+	*set = candidates{
 		targets: make([]*target, 0, len(s.nodes)),
 		nodes:   make([]discovery.Instance, 0, len(s.nodes)),
 	}
+	if filtered {
+		set.method = method
+	}
 	for _, t := range s.nodes {
-		if now.Before(t.retryAt) {
-			if next.expires.IsZero() || t.retryAt.Before(next.expires) {
-				next.expires = t.retryAt
-			}
+		if set.exclude(&t.transport, now, d) {
 			continue
 		}
-		next.targets = append(next.targets, t)
-		next.nodes = append(next.nodes, t.instance)
+		if filtered {
+			if m := t.methods[method]; m != nil && set.exclude(&m.circuit, now, d) {
+				continue
+			}
+		}
+		set.targets = append(set.targets, t)
+		set.nodes = append(set.nodes, t.instance)
 	}
-	s.available = next
-	return next
+	return set
+}
+
+func (set *candidates) exclude(b *circuit, now time.Time, d *outlierConfig) bool {
+	if !b.blocked(now, d) {
+		return false
+	}
+	if now.Before(b.retryAt) && (set.expires.IsZero() || b.retryAt.Before(set.expires)) {
+		set.expires = b.retryAt
+	}
+	return true
 }
 
 // reserve is called with c.mu held. It only creates an idle pool. Dialing
 // happens outside the lock when the caller acquires a connection.
-func (c *ServiceClient) reserve(n *target) *target {
+func (c *ServiceClient) reserve(s *serviceState, n *target, method string) reservation {
 	if n.pool == nil {
 		n.pool = newPool(n.instance.Address, c.cfg)
 		c.pools[n.pool] = struct{}{}
+		if c.cfg.outliers != nil {
+			n.pool.onFailure = func(err error) func() { return c.connectionFailed(s, n, err) }
+		}
 	}
 	n.active++
-	return n
+	r := reservation{target: n}
+	if c.cfg.outliers != nil || c.cfg.decay > 0 {
+		r.admit(s, method, c.cfg.outliers != nil)
+	}
+	return r
 }
 
-func (c *ServiceClient) pick(ctx context.Context, method string, s *serviceState) (*target, error) {
+func (c *ServiceClient) pick(ctx context.Context, method string, s *serviceState) (reservation, error) {
 	c.mu.Lock()
 	if err := c.usable(s); err != nil {
 		c.mu.Unlock()
-		return nil, err
+		return reservation{}, err
 	}
 	if len(s.nodes) == 0 {
 		c.mu.Unlock()
-		return nil, discovery.ErrNoInstances
+		return reservation{}, discovery.ErrNoInstances
 	}
-	set := s.eligible()
+	set := s.eligible(method, c.cfg.outliers)
 	targets, nodes := set.targets, set.nodes
 	if len(nodes) == 0 {
+		service := s.nodes[0].instance.Service
 		c.mu.Unlock()
-		return nil, discovery.ErrUnavailable
+		if c.cfg.routing != nil {
+			c.cfg.routing.emit(ctx, RoutingEvent{Kind: RouteNoEligible, Service: service, Method: method})
+		}
+		return reservation{}, discovery.ErrUnavailable
 	}
 
 	// Only the runtime's own context-free policies can run under the lock.
 	// Least-in-flight observes and reserves capacity in one critical section.
+	if _, ok := c.cfg.selector.(balance.Choices); ok {
+		return c.assign(ctx, s, c.pickPair(targets, method), method), nil
+	}
 	if policy, ok := c.cfg.selector.(*balance.Builtin); ok {
 		if policy.Policy == balance.LeastInFlight {
 			if cap(s.load) < len(nodes) {
@@ -85,16 +131,14 @@ func (c *ServiceClient) pick(ctx context.Context, method string, s *serviceState
 			}
 		}
 		i := s.selection.Pick(policy.Policy, nodes, s.load)
-		n := c.reserve(targets[i])
-		c.mu.Unlock()
-		return n, nil
+		return c.assign(ctx, s, targets[i], method), nil
 	}
 	var choice discovery.Instance
 	var err error
 	if route, ok := c.cfg.selector.(balance.Route); ok {
 		// Built-in context routing only reads the immutable snapshot.
 		c.mu.Unlock()
-		choice, err = route(ctx, nodes)
+		choice, err = route.Select(ctx, nodes)
 	} else {
 		active := make(map[string]int, len(nodes))
 		for i, n := range targets {
@@ -104,29 +148,35 @@ func (c *ServiceClient) pick(ctx context.Context, method string, s *serviceState
 		choice, err = c.selectCustom(ctx, nodes, balance.Info{Method: method, Active: active})
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return reservation{}, ctx.Err()
 	}
 	if c.ctx.Err() != nil {
-		return nil, ErrClosed
+		return reservation{}, ErrClosed
 	}
 	if err != nil {
-		return nil, err
+		return reservation{}, err
 	}
 	i := slices.Index(nodes, choice)
 	if i < 0 {
-		return nil, selector.ErrInvalidSelection
+		return reservation{}, selector.ErrInvalidSelection
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.usable(s); err != nil {
-		return nil, err
+		c.mu.Unlock()
+		return reservation{}, err
 	}
 	n := targets[i]
-	if n.retired || n.instance != choice || time.Now().Before(n.retryAt) {
-		return nil, discovery.ErrUnavailable
+	now := time.Now()
+	if n.retired || n.instance != choice || n.transport.blocked(now, c.cfg.outliers) {
+		c.mu.Unlock()
+		return reservation{}, discovery.ErrUnavailable
 	}
-	return c.reserve(n), nil
+	if m := n.methods[method]; m != nil && m.blocked(now, c.cfg.outliers) {
+		c.mu.Unlock()
+		return reservation{}, discovery.ErrUnavailable
+	}
+	return c.assign(ctx, s, n, method), nil
 }
 
 // A custom selector may call Instances, block, sort its input or retain it.

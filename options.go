@@ -90,10 +90,11 @@ type options struct {
 
 	components ComponentsConfig
 
-	rpc            RPCConfig
-	nativeRegistry RPCRegistry
-	registrySet    bool
-	nativeOptions  []direct.Option
+	rpc              RPCConfig
+	nativeRegistry   RPCRegistry
+	registrySet      bool
+	nativeOptions    []direct.Option
+	routingTelemetry bool
 
 	profile Profile
 }

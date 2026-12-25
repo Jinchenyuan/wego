@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/codec"
+	"github.com/Jinchenyuan/wego/rpc/internal/protocol"
 	"github.com/Jinchenyuan/wego/rpc/internal/transport"
 )
 
@@ -17,10 +18,11 @@ var _ rpc.Client = (*Pool)(nil)
 // Pool multiplexes calls to one address. A new call may dial a replacement
 // connection. An exchange is never moved or replayed after submission.
 type Pool struct {
-	address string
-	cfg     config
-	buffers transport.Buffers
-	workers sync.WaitGroup
+	onFailure func(error) func() // optional, installed before the first dial
+	address   string
+	cfg       config
+	buffers   transport.Buffers
+	workers   sync.WaitGroup
 
 	// One lock protects slot reservations, membership and response handoff.
 	// Never hold it over a dial, network I/O, codec or application callback.
@@ -253,7 +255,7 @@ func (p *Pool) Call(ctx context.Context, service, method string, req, rsp any, o
 		}
 		until = callDeadline(ctx, until)
 	}
-	_, err = p.call(ctx, service, method, req, rsp, o, until)
+	_, err = p.call(ctx, service, method, req, rsp, o, until, nil)
 	return err
 }
 
@@ -265,6 +267,7 @@ const (
 	healthUnknown nodeHealth = iota
 	nodeReached
 	nodeFailed
+	methodTimeout
 )
 
 func transportFailure(ctx context.Context, err error) (nodeHealth, error) {
@@ -275,7 +278,7 @@ func transportFailure(ctx context.Context, err error) (nodeHealth, error) {
 }
 
 // call shares the original deadline with discovery and node selection.
-func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o rpc.CallOptions, until time.Time) (nodeHealth, error) {
+func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o rpc.CallOptions, until time.Time, rtt *time.Duration) (nodeHealth, error) {
 	enc, err := codec.Lookup(o.Codec)
 	if err != nil {
 		return healthUnknown, err
@@ -301,12 +304,18 @@ func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o
 		return transportFailure(ctx, err)
 	}
 	r := s.wait(q)
+	if rtt != nil {
+		*rtt = r.rtt
+	}
 	if r.buf != nil {
 		// Only a delivered response guarantees the request has left both
 		// the writer queue and the pending map. Abandoned requests can
 		// still be referenced by a blocked writer and are left to GC.
 		q.recycle()
 		defer p.buffers.Put(r.buf)
+	}
+	if r.responseTimeout && ctx.Err() != context.Canceled {
+		return methodTimeout, context.DeadlineExceeded
 	}
 	if err := ctx.Err(); err != nil {
 		return healthUnknown, err
@@ -325,5 +334,21 @@ func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o
 			return healthUnknown, r.err
 		}
 	}
-	return nodeReached, decodeResponse(r.frame, p.cfg.limits, enc, rsp, o)
+	err = decodeResponse(r.frame, p.cfg.limits, enc, rsp, o)
+	if err != nil && (p.onFailure != nil || p.cfg.decay > 0) {
+		// Only a wire error may penalize the endpoint. A user decoder
+		// can return any error, including a framework-shaped timeout.
+		if r.frame.Header.Flags&protocol.FlagError != 0 {
+			switch e := err.(type) {
+			case *rpc.Error:
+				return nodeReached, err
+			case *Error:
+				if e.Code == "deadline_exceeded" {
+					return methodTimeout, err
+				}
+			}
+		}
+		return healthUnknown, err
+	}
+	return nodeReached, err
 }

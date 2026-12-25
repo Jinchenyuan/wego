@@ -30,7 +30,7 @@ func selectorClient(t *testing.T, policy selector.Selector) (*ServiceClient, *se
 
 func TestSelectorReservation(t *testing.T) {
 	c, s := selectorClient(t, selector.LeastInFlight())
-	pick := func(id string) *target {
+	pick := func(id string) reservation {
 		t.Helper()
 		n, err := c.pick(t.Context(), "m", s)
 		must(t, err)
@@ -203,6 +203,12 @@ func TestSelectorWeightChangeReusesPool(t *testing.T) {
 // BenchmarkSelector measures selection and release with a warm snapshot.
 // It excludes discovery, network I/O and request encoding.
 func BenchmarkSelector(b *testing.B) {
+	benchmarkSelectors(b)
+}
+
+func BenchmarkOutlierSelector(b *testing.B) { benchmarkSelectors(b, WithOutlierDetection()) }
+
+func benchmarkSelectors(b *testing.B, opts ...Option) {
 	for _, tc := range []struct {
 		name   string
 		policy selector.Selector
@@ -211,12 +217,14 @@ func BenchmarkSelector(b *testing.B) {
 		{"Random", selector.Random()},
 		{"WeightedRoundRobin", selector.WeightedRoundRobin()},
 		{"LeastInFlight", selector.LeastInFlight()},
+		{"P2C", selector.P2C()},
+		{"Adaptive", selector.Adaptive()},
 		{"ConsistentHash", selector.ConsistentHash()},
 		{"ByID", selector.ByID()},
 		{"Custom", selector.Func(func(_ context.Context, ns []discovery.Instance) (discovery.Instance, error) { return ns[0], nil })},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			c, err := NewServiceClient(&discovery.Memory{}, WithSelector(tc.policy))
+			c, err := NewServiceClient(&discovery.Memory{}, append(opts, WithSelector(tc.policy))...)
 			must(b, err)
 			defer c.Close()
 			ctx := selector.WithTarget(selector.WithHashKey(b.Context(), "room-42"), "c")
@@ -230,6 +238,7 @@ func BenchmarkSelector(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+				n.rtt = time.Millisecond
 				c.release(&s, n, nodeReached)
 			}
 		})

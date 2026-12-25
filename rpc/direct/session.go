@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jinchenyuan/wego/rpc/internal/protocol"
@@ -14,12 +15,13 @@ import (
 // The writer owns out after submit. Neither I/O loop receives a caller's
 // request or response object. Only the waiting goroutine decodes a reply.
 type request struct {
-	ctx   context.Context
-	until time.Time
-	flags uint16
-	out   *transport.Conn
-	reply chan result
-	id    uint64 // assigned in wire order under pool.mu
+	started time.Time // set by the writer only for adaptive selection
+	ctx     context.Context
+	until   time.Time
+	flags   uint16
+	out     *transport.Conn
+	reply   chan result
+	id      uint64 // assigned in wire order under pool.mu
 }
 
 var requests = sync.Pool{New: func() any { return &request{reply: make(chan result, 1)} }}
@@ -30,12 +32,15 @@ func (q *request) recycle() {
 }
 
 type result struct {
-	frame protocol.Frame
-	buf   *transport.Conn
-	err   error
+	rtt             time.Duration
+	responseTimeout bool
+	frame           protocol.Frame
+	buf             *transport.Conn
+	err             error
 }
 
 type session struct {
+	written  atomic.Uint64 // last request ID in a fully written batch
 	pool     *Pool
 	conn     net.Conn
 	queue    chan *request
@@ -58,22 +63,30 @@ func newSession(p *Pool, c net.Conn) *session {
 		pending: make(map[uint64]*request), idleSince: now, lastRead: now}
 }
 
-func (s *session) stopLocked(err error) {
+func (s *session) stopLocked(err error) func() {
 	if s.cause != nil {
-		return
+		return nil
 	}
+	var publish func()
 	s.cause = err
+	if notify := s.pool.onFailure; notify != nil && err != ErrClosed && err != ErrDraining && !s.draining {
+		publish = notify(err)
+	}
 	delete(s.pool.sessions, s)
 	clear(s.pending)
 	close(s.done)
 	s.pool.signalLocked()
+	return publish
 }
 
 func (s *session) fail(err error) {
 	s.pool.mu.Lock()
-	s.stopLocked(err)
+	publish := s.stopLocked(err)
 	s.pool.mu.Unlock()
 	s.conn.Close()
+	if publish != nil {
+		publish()
+	}
 }
 
 func (s *session) submit(q *request) error {
@@ -122,7 +135,11 @@ func (s *session) wait(q *request) result {
 			default:
 			}
 		}
-		return result{err: err}
+		r := result{err: err, responseTimeout: err == context.DeadlineExceeded && q.id != 0 && q.id <= s.written.Load()}
+		if r.responseTimeout && s.pool.cfg.decay > 0 {
+			r.rtt = q.until.Sub(q.started)
+		}
+		return r
 	}
 	return result{err: s.cause}
 }
@@ -143,7 +160,14 @@ func (s *session) prepareLocked(q *request) bool {
 		q.reply <- result{err: ErrDraining}
 		return false
 	}
-	budget, err := protocol.TimeoutMillis(time.Until(q.until))
+	var remaining time.Duration
+	if p.cfg.decay > 0 {
+		q.started = time.Now()
+		remaining = q.until.Sub(q.started)
+	} else {
+		remaining = time.Until(q.until)
+	}
+	budget, err := protocol.TimeoutMillis(remaining)
 	if err != nil {
 		q.reply <- result{err: err}
 		return false
@@ -165,6 +189,18 @@ func (s *session) prepareLocked(q *request) bool {
 	return true
 }
 
+// Only the writer advances last. The pending map can already contain a
+// request whose batch is blocked in Write, so publish progress after flush.
+func (s *session) flushRequests(batch *frameBatch, deadline time.Time) error {
+	if err := batch.flush(s.conn, deadline, &s.pool.buffers); err != nil {
+		return err
+	}
+	if s.pool.onFailure != nil || s.pool.cfg.decay > 0 {
+		s.written.Store(s.last)
+	}
+	return nil
+}
+
 // Drain only frames already waiting. Never wait to fill a batch or let a
 // large frame or a short deadline hold unrelated small calls behind it.
 func (s *session) writeRequests(q *request, batch *frameBatch) error {
@@ -179,7 +215,7 @@ func (s *session) writeRequests(q *request, batch *frameBatch) error {
 		out, until := q.out, q.until
 		urgent := time.Until(until) < time.Millisecond
 		if batch.full(out) || urgent {
-			if err := batch.flush(s.conn, deadline, &p.buffers); err != nil {
+			if err := s.flushRequests(batch, deadline); err != nil {
 				p.buffers.Put(out)
 				return err
 			}
@@ -196,7 +232,7 @@ func (s *session) writeRequests(q *request, batch *frameBatch) error {
 			p.buffers.Put(out)
 		}
 		if left == 0 || batch.bytes >= batchBytes || urgent || len(s.controls) > 0 {
-			return batch.flush(s.conn, deadline, &p.buffers)
+			return s.flushRequests(batch, deadline)
 		}
 		left--
 		q = <-s.queue
@@ -329,7 +365,15 @@ func (s *session) receive(h protocol.Header, f protocol.Frame, buf *transport.Co
 			return false, ErrResponse
 		}
 		delete(s.pending, q.id)
-		q.reply <- result{frame: f, buf: buf}
+		// Receipt proves the request reached the peer even if the writer
+		// has not published its water mark yet. Sample at handoff so a
+		// descheduled caller cannot turn a timely reply into a timeout.
+		late := (p.onFailure != nil || p.cfg.decay > 0) && !s.lastRead.Before(q.until)
+		reply := result{frame: f, buf: buf, responseTimeout: late}
+		if p.cfg.decay > 0 {
+			reply.rtt = s.lastRead.Sub(q.started)
+		}
+		q.reply <- reply
 		return true, nil
 	case protocol.Pong:
 		s.pingAt = time.Time{}

@@ -268,3 +268,89 @@ func TestEtcdMesaDefaultTransport(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestMesaMethodIsolation(t *testing.T) {
+	registry := wego.WithWegoRPCRegistry(&discovery.Memory{})
+	timeout := func(ctx context.Context, info rpc.CallInfo) (context.Context, rpc.Finish, error) {
+		if strings.HasSuffix(info.Method, ".Get") {
+			return ctx, nil, context.DeadlineExceeded
+		}
+		return ctx, nil, nil
+	}
+	provider := rpcMesa(t, registry, wego.WithWegoRPCOptions(direct.WithServerInterceptor(timeout)))
+	if err := RegisterOrdersRemote(provider, OrdersService{}); err != nil {
+		t.Fatal(err)
+	}
+	startMesa(t, provider)
+	detect := direct.WithOutlierDetection(direct.WithFailureThreshold(1), direct.WithInitialCooldown(time.Minute))
+	caller := rpcMesa(t, registry, wego.WithWegoRPCOptions(detect), wego.WithWegoRPCRoutingTelemetry())
+	proxy, err := NewOrdersRemote(caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proxy.Get(t.Context(), "one"); direct.Status(err) != "deadline_exceeded" {
+		t.Fatal(err)
+	}
+	if err := proxy.Cancel(t.Context(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proxy.Get(t.Context(), "two"); !errors.Is(err, discovery.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	ns, err := caller.RPCHealth(t.Context(), "orders", "OrdersRemoteHandler.Get")
+	if err != nil || len(ns) != 1 || ns[0].Method.State != direct.Open || ns[0].Transport.State != direct.Closed {
+		t.Fatal(ns, err)
+	}
+	w := httptest.NewRecorder()
+	caller.Metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(w.Body.String(), `wego_rpc_client_isolations_total{method="OrdersRemoteHandler.Get",reason="timeout",scope="method",service="orders"} 1`) {
+		t.Fatal(w.Body.String())
+	}
+}
+
+type delayedOrders struct{ OrdersService }
+
+func (delayedOrders) Get(ctx context.Context, id string) (Order, error) {
+	select {
+	case <-ctx.Done():
+		return Order{}, ctx.Err()
+	case <-time.After(15 * time.Millisecond):
+		return Order{ID: id, Status: "slow"}, nil
+	}
+}
+
+func TestMesaAdaptiveOrders(t *testing.T) {
+	registry := wego.WithWegoRPCRegistry(&discovery.Memory{})
+	for _, provider := range []OrdersRemote{OrdersService{}, delayedOrders{}} {
+		m := rpcMesa(t, registry)
+		if err := RegisterOrdersRemote(m, provider); err != nil {
+			t.Fatal(err)
+		}
+		startMesa(t, m)
+	}
+	caller := rpcMesa(t, registry, wego.WithWegoRPCOptions(
+		direct.WithSelector(selector.Adaptive()), direct.WithOutlierDetection()))
+	proxy, err := NewOrdersRemote(caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitInstances(t, caller, 2)
+	// Both endpoints must be sampled even with one caller. After warmup,
+	// favor the lower latency endpoint with no timeouts or exclusions.
+	slow := 0
+	for i := range 130 {
+		got, err := proxy.Get(t.Context(), "one")
+		if err != nil || got.ID != "one" {
+			t.Fatal(got, err)
+		}
+		if got.Status == "slow" {
+			slow++
+		}
+		if i == 1 && slow != 1 {
+			t.Fatal("cold start skipped an endpoint")
+		}
+	}
+	if slow-1 > 12 {
+		t.Fatalf("slow provider received %d/128 calls after warmup", slow-1)
+	}
+}

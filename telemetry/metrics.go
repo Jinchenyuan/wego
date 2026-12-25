@@ -16,6 +16,7 @@ type Registry struct {
 	counters     map[string]float64
 	httpRequests map[httpRequestKey]httpRequestValues
 	rpc          map[rpcRoute]*rpcSeries
+	routing      map[rpcRoute]map[routingKey]uint64
 }
 
 type httpRequestKey struct {
@@ -97,7 +98,12 @@ func (r *Registry) Handler() http.Handler {
 		for key, series := range r.rpc {
 			rpcSnapshot[key] = rpcSeries{inFlight: series.inFlight, outcomes: maps.Clone(series.outcomes)}
 		}
+		routing := make(map[rpcRoute]map[routingKey]uint64, len(r.routing))
+		for route, counts := range r.routing {
+			routing[route] = maps.Clone(counts)
+		}
 		r.mu.Unlock()
+		addRoutingMetrics(snapshot, routing)
 		addRPCMetrics(snapshot, rpcSnapshot)
 		for key, values := range httpSnapshot {
 			labels := `method="` + escapeLabelValue(key.method) + `",route="` + escapeLabelValue(key.route) + `",status="` + escapeLabelValue(key.status) + `"`
