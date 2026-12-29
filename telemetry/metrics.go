@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 // labels bounded to prevent request data from becoming metric cardinality.
 type Registry struct {
 	mu           sync.Mutex
+	collectors   []Collector
 	counters     map[string]float64
 	httpRequests map[httpRequestKey]httpRequestValues
 	rpc          map[rpcRoute]*rpcSeries
@@ -79,6 +81,20 @@ func (r *Registry) ObserveHTTPRequest(method, route, status string, durationSeco
 	r.mu.Unlock()
 }
 
+// Collector provides a local snapshot keyed by complete Prometheus sample
+// names including escaped labels. Snapshot must be safe for concurrent use.
+type Collector interface {
+	Snapshot() map[string]float64
+}
+
+// RegisterCollector adds a collector to future scrapes, including handlers
+// created before registration. Matching sample keys are summed.
+func (r *Registry) RegisterCollector(c Collector) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.collectors = append(r.collectors, c)
+}
+
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -102,7 +118,13 @@ func (r *Registry) Handler() http.Handler {
 		for route, counts := range r.routing {
 			routing[route] = maps.Clone(counts)
 		}
+		collectors := slices.Clone(r.collectors)
 		r.mu.Unlock()
+		for _, collector := range collectors {
+			for key, v := range collector.Snapshot() {
+				snapshot[key] += v
+			}
+		}
 		addRoutingMetrics(snapshot, routing)
 		addRPCMetrics(snapshot, rpcSnapshot)
 		for key, values := range httpSnapshot {

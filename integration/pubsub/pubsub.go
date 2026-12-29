@@ -1,73 +1,140 @@
-// Package pubsub registers the Wego pubsub service with Mesa.
+// Package pubsub registers standalone Pub/Sub services with Mesa.
 package pubsub
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"time"
 
 	"github.com/Jinchenyuan/wego"
-	"github.com/Jinchenyuan/wego/integration/redis"
-	"github.com/Jinchenyuan/wego/logger"
-	"github.com/Jinchenyuan/wego/pubsub"
+	ps "github.com/Jinchenyuan/wego/pubsub"
+	"github.com/Jinchenyuan/wego/pubsub/observe"
+	"github.com/Jinchenyuan/wego/pubsub/stream/memory"
 )
 
-// Config applies named settings after native service options.
-type Config struct {
-	Name               string
-	RetryPolicy        *pubsub.RetryPolicy
-	StreamPrefix       string
-	StreamMaxLen       int64
-	StreamApproxMaxLen *bool
-	StreamBlock        time.Duration
-	StreamReadCount    int64
-	DeadLetterEnabled  *bool
-	DeadLetterSuffix   string
-	Logger             *logger.Logger
-	Options            []pubsub.Option
+// Backend separates configuration checks from binding to live resources.
+// Validate returns a stream for capability and interface checks only. It must
+// not open clients or start workers. Open runs once per Mesa after validation.
+type Backend struct {
+	Validate func(hasResource func(string) bool) (ps.Stream, error)
+	Open     func(*wego.Mesa) (ps.Stream, error)
 }
 
-// WithConfig enables the component. Its dependencies may appear in any order.
-func WithConfig(cfg Config) wego.Options {
-	if cfg.RetryPolicy != nil {
-		policy := *cfg.RetryPolicy
-		policy.Backoff = slices.Clone(policy.Backoff)
-		cfg.RetryPolicy = &policy
-	}
-	options := slices.Clip(cfg.buildOptions())
-	return wego.WithComponentFactory(wego.ComponentFactory{
-		Validate: func(has func(string) bool) error {
-			var result error
-			if !has(redis.ResourceName) {
-				result = errors.Join(&wego.ConfigError{Field: "components.pubsub", Message: "requires redis.addr"}, pubsub.ErrRedisNotConfigured)
-			}
-			for _, opt := range options {
-				if opt == nil {
-					result = errors.Join(result, &wego.ConfigError{Field: "components.pubsub.options", Message: "nil option"})
-					break
-				}
-			}
-			return result
+// Memory creates a fresh queue owned by each Mesa.
+func Memory(opts ...memory.Option) Backend {
+	opts = slices.Clone(opts)
+	return Backend{
+		Validate: func(func(string) bool) (ps.Stream, error) {
+			return memory.New(opts...)
 		},
-		New: func(m *wego.Mesa) (wego.Component, error) {
-			client, ok := redis.Client(m)
-			if !ok {
-				return nil, pubsub.ErrRedisNotConfigured
+		Open: func(m *wego.Mesa) (ps.Stream, error) {
+			stream, err := memory.New(opts...)
+			if err != nil {
+				return nil, err
 			}
-			opts := append(options, pubsub.WithTelemetry(m.Telemetry, m.Metrics))
-			return pubsub.NewService(client, opts...), nil
+			closeStream := func() error { return stream.Close(context.Background()) }
+			if err := m.OnCleanup(closeStream); err != nil {
+				return nil, errors.Join(err, closeStream())
+			}
+			return stream, nil
+		},
+	}
+}
+
+// FromStream borrows stream. Its owner closes it after Mesa shuts down.
+func FromStream(stream ps.Stream) Backend {
+	return Backend{
+		Validate: func(func(string) bool) (ps.Stream, error) { return stream, nil },
+		Open:     func(*wego.Mesa) (ps.Stream, error) { return stream, nil },
+	}
+}
+
+// Config registers one component. Backend and nonempty Name override native
+// options. Metrics and Tracing are opt-in and belong to this Mesa instance.
+type Config struct {
+	Name          string
+	Backend       Backend
+	Options       []ps.Option
+	Subscriptions []ps.Subscription
+	Metrics       bool
+	Tracing       bool
+}
+
+// WithConfig snapshots configuration. Handlers and caller-owned streams are shared.
+func WithConfig(cfg Config) wego.Options {
+	cfg.Options = slices.Clone(cfg.Options)
+	cfg.Subscriptions = slices.Clone(cfg.Subscriptions)
+	for i := range cfg.Subscriptions {
+		policy := &cfg.Subscriptions[i].Retry
+		policy.Backoff = slices.Clone(policy.Backoff)
+	}
+	return wego.WithComponentFactory(wego.ComponentFactory{
+		Validate: cfg.validate,
+		New: func(m *wego.Mesa) (wego.Component, error) {
+			stream, err := cfg.Backend.Open(m)
+			if err != nil {
+				return nil, err
+			}
+			return cfg.build(m, stream)
 		},
 	})
 }
 
-// Get returns the default service or the service registered under a custom name.
-func Get(m *wego.Mesa, name ...string) (*pubsub.Service, bool) {
-	return wego.GetComponentAs[*pubsub.Service](m, serviceName(name))
+func (cfg Config) validate(has func(string) bool) error {
+	if cfg.Backend.Validate == nil || cfg.Backend.Open == nil {
+		return errors.Join(&wego.ConfigError{Field: "components.pubsub.backend", Message: "is required"}, ps.ErrStreamRequired)
+	}
+	stream, err := cfg.Backend.Validate(has)
+	if err != nil {
+		return errors.Join(&wego.ConfigError{Field: "components.pubsub.backend", Message: "invalid backend or missing resource"}, err)
+	}
+	if _, err := cfg.build(nil, stream); err != nil {
+		return errors.Join(&wego.ConfigError{Field: "components.pubsub", Message: "invalid options or subscriptions"}, err)
+	}
+	return nil
 }
 
-// MustGet panics if the requested service is unavailable.
-func MustGet(m *wego.Mesa, name ...string) *pubsub.Service {
-	return wego.MustGetComponentAs[*pubsub.Service](m, serviceName(name))
+// build uses the same native validation for preflight and live assembly.
+// Neither construction nor registration calls Stream.Subscribe.
+func (cfg Config) build(m *wego.Mesa, stream ps.Stream) (*ps.Service, error) {
+	opts := make([]ps.Option, 0, len(cfg.Options)+5)
+	if cfg.Tracing && m != nil {
+		tracing := observe.Tracing(m.Telemetry.TracerProvider())
+		opts = append(opts, ps.WithPublishMiddleware(tracing), ps.WithConsumeMiddleware(tracing))
+	}
+	opts = append(opts, cfg.Options...)
+	opts = append(opts, ps.WithStream(stream))
+	if cfg.Name != "" {
+		opts = append(opts, ps.WithName(cfg.Name))
+	}
+	if cfg.Metrics {
+		registry := observe.NewRegistry()
+		opts = append(opts, ps.WithAdditionalObserver(registry))
+		if m != nil {
+			m.Metrics.RegisterCollector(registry)
+		}
+	}
+	svc, err := ps.New(opts...)
+	if err != nil {
+		return nil, err
+	}
+	for i, sub := range cfg.Subscriptions {
+		if err := svc.Subscribe(sub); err != nil {
+			return nil, fmt.Errorf("subscriptions[%d]: %w", i, err)
+		}
+	}
+	return svc, nil
+}
+
+// Get borrows the default service or the named service.
+func Get(m *wego.Mesa, name ...string) (*ps.Service, bool) {
+	return wego.GetComponentAs[*ps.Service](m, serviceName(name))
+}
+
+// MustGet panics if the service is unavailable.
+func MustGet(m *wego.Mesa, name ...string) *ps.Service {
+	return wego.MustGetComponentAs[*ps.Service](m, serviceName(name))
 }
 
 func serviceName(name []string) string {
@@ -75,56 +142,4 @@ func serviceName(name []string) string {
 		return name[0]
 	}
 	return "pubsub"
-}
-
-func (cfg Config) buildOptions() []pubsub.Option {
-	options := append([]pubsub.Option(nil), cfg.Options...)
-	if cfg.Name != "" {
-		options = append(options, pubsub.WithName(cfg.Name))
-	}
-	if cfg.Logger != nil {
-		options = append(options, pubsub.WithLogger(cfg.Logger))
-	}
-	if cfg.RetryPolicy != nil {
-		options = append(options, pubsub.WithRetryPolicy(*cfg.RetryPolicy))
-	}
-	streamPolicy := pubsub.StreamPolicy{}
-	hasStreamPolicy := false
-	if cfg.StreamPrefix != "" {
-		streamPolicy.Prefix = cfg.StreamPrefix
-		hasStreamPolicy = true
-	}
-	if cfg.StreamMaxLen > 0 {
-		streamPolicy.MaxLen = cfg.StreamMaxLen
-		hasStreamPolicy = true
-	}
-	if cfg.StreamApproxMaxLen != nil {
-		streamPolicy.ApproxMaxLen = *cfg.StreamApproxMaxLen
-		hasStreamPolicy = true
-	}
-	if cfg.StreamBlock > 0 {
-		streamPolicy.Block = cfg.StreamBlock
-		hasStreamPolicy = true
-	}
-	if cfg.StreamReadCount > 0 {
-		streamPolicy.ReadCount = cfg.StreamReadCount
-		hasStreamPolicy = true
-	}
-	if hasStreamPolicy {
-		options = append(options, pubsub.WithStreamPolicy(streamPolicy))
-	}
-	deadLetterPolicy := pubsub.DeadLetterPolicy{}
-	hasDeadLetterPolicy := false
-	if cfg.DeadLetterEnabled != nil {
-		deadLetterPolicy.Enabled = *cfg.DeadLetterEnabled
-		hasDeadLetterPolicy = true
-	}
-	if cfg.DeadLetterSuffix != "" {
-		deadLetterPolicy.Suffix = cfg.DeadLetterSuffix
-		hasDeadLetterPolicy = true
-	}
-	if hasDeadLetterPolicy {
-		options = append(options, pubsub.WithDeadLetterPolicy(deadLetterPolicy))
-	}
-	return options
 }

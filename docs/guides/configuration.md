@@ -28,8 +28,20 @@ slice. A blank telemetry service name falls back to the final profile name.
 
 Validation can report several fields at once. Use `var field *wego.ConfigError`
 and `errors.As(err, &field)` to inspect the first invalid field. Use `errors.Is` to check for
-`pubsub.ErrRedisNotConfigured` from the standalone service, or
 `ErrDBNotConfigured` and `ErrNotifierNotConfigured` from `integration/reminder`.
+
+## Pub/Sub configuration
+
+Append [Pub/Sub component options](pubsub.md#mesa-integration) before calling
+`wego.ValidateOptions` or `wego.New`. Both check backend capabilities, service
+options and subscriptions without opening consumers. The Redis backend
+requires a configured Redis resource, in either option order. Check
+`errors.Is(err, mesapubsubredis.ErrRedisNotConfigured)` for a missing client.
+
+Enable `Metrics` and `Tracing` separately per component. Both default to
+false. Group snapshots require `pubsub.WithGroupStats` and either Mesa
+metrics or an application observer. Trace export uses Mesa's existing
+OpenTelemetry configuration.
 
 ## etcd client configuration
 
@@ -56,9 +68,8 @@ func newProvider(roots *x509.CertPool) (*wego.Mesa, error) {
 
 Tracing is configured per Mesa instance and is disabled by default. When
 enabled, Wego exports spans through OTLP gRPC and automatically instruments the
-HTTP server, Wego RPC handlers and clients, PostgreSQL, Redis, Pub/Sub, and
-Reminder delivery. W3C trace context is propagated through HTTP headers and
-Pub/Sub message headers.
+HTTP server, Wego RPC handlers and clients, PostgreSQL, Redis and Reminder
+delivery. W3C trace context is propagated through HTTP headers.
 
 ```go
 cfg := wego.Config{
@@ -78,7 +89,7 @@ mesa, err := wego.New(opts...)
 ```
 
 The default `/metrics` endpoint remains available and includes bounded-label
-request, database, Redis, Pub/Sub, and Reminder counters and duration summaries.
+request, database, Redis and Reminder counters and duration summaries.
 Telemetry never records request bodies, message payloads, credentials, user
 IDs, or reminder keys.
 

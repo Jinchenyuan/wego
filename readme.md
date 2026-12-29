@@ -3,7 +3,10 @@
 Wego is a Go microservices framework for mobile apps and small game backends.
 Its native **Wego RPC** transport multiplexes concurrent calls over TCP.
 Mesa manages service discovery, HTTP endpoints and shared resources.
-PostgreSQL, Redis, Pub/Sub and Reminder are [optional integrations](docs/guides/components.md).
+PostgreSQL, Redis and Reminder are [optional integrations](docs/guides/components.md).
+[Pub/Sub](pubsub/README.md) supports in-memory messaging,
+[Redis Streams](pubsub/stream/redis/README.md) and custom backends.
+[Register Pub/Sub with Mesa](docs/guides/pubsub.md#mesa-integration) to share Redis, expose metrics and monitor consumer readiness.
 The [Wego RPC module](rpc/README.md#standalone-module) includes the client, server and code generator.
 
 ## Install
@@ -13,6 +16,13 @@ and its example contracts from the main branch.
 
 ```sh
 go get github.com/Jinchenyuan/wego@main
+```
+
+For standalone messaging, install [Wego Pub/Sub](pubsub/README.md#install).
+The core includes the in-memory stream. Redis and observability are optional.
+
+```sh
+go get github.com/Jinchenyuan/wego/pubsub@v0.1.0
 ```
 
 For an RPC-only application, install the standalone module instead. The

@@ -12,6 +12,22 @@ import (
 
 type cleanup func(context.Context) error
 
+// OnCleanup gives Mesa ownership of a cleanup callback during assembly.
+// Callbacks run in reverse acquisition order after components stop, including
+// on construction failure or shutdown before Run.
+func (m *Mesa) OnCleanup(closeFn func() error) error {
+	if closeFn == nil {
+		return errors.New("nil cleanup callback")
+	}
+	m.runtimeMu.Lock()
+	defer m.runtimeMu.Unlock()
+	if m.state != StateNew {
+		return ErrRuntimeStarted
+	}
+	m.own(closeFn)
+	return nil
+}
+
 // Capture the acquired handle, not a public field that can be reassigned.
 func (m *Mesa) own(release func() error) {
 	m.resources = append(m.resources, func(context.Context) error { return release() })

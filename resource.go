@@ -73,7 +73,7 @@ func MustGetResourceAs[T any](m *Mesa, name string) T {
 func (o *options) validateExtensions() error {
 	var result error
 	for _, f := range o.resources {
-		if f.Name == "" || f.Name == "etcd" || f.Name == "rpc" || strings.HasPrefix(f.Name, "rpc.") {
+		if f.Name == "" || f.Name == "etcd" || f.Name == "rpc" || strings.HasPrefix(f.Name, "rpc.") || strings.HasPrefix(f.Name, "component.") {
 			result = errors.Join(result, &ConfigError{"resources.name", "empty or reserved health check name"})
 		}
 		if f.Open == nil {

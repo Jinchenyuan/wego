@@ -30,6 +30,8 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 	defer cancel()
 	m.runtimeMu.RLock()
 	state, handles, etcdCtl := m.state, m.handles, m.etcdCtl
+	// Registration is frozen before the runtime becomes ready.
+	components := m.components
 	m.runtimeMu.RUnlock()
 	status := HealthStatus{OK: state == StateRunning, State: state, Checks: map[string]HealthCheck{}}
 	check := func(name string, err error) {
@@ -64,8 +66,13 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 			check(key, s.CheckRegistration(checkCtx))
 		}
 	}
-	// A slow probe can span the transition to shutdown.
 	if state == StateRunning {
+		for _, c := range components {
+			if probe, ok := c.(ReadyComponent); ok {
+				check("component."+normalizeComponentName(c.Name()), probe.CheckReady(checkCtx))
+			}
+		}
+		// A slow probe can span the transition to shutdown.
 		status.State = m.State()
 		status.OK = status.OK && status.State == StateRunning
 	}

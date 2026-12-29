@@ -14,6 +14,13 @@ type Component interface {
 	Name() string
 }
 
+// ReadyComponent opts a component into Mesa readiness. CheckReady must be
+// concurrency-safe and return only errors suitable for a public health page.
+type ReadyComponent interface {
+	Component
+	CheckReady(context.Context) error
+}
+
 var ErrComponentNotFound = errors.New("component not found")
 var ErrComponentExists = errors.New("component already registered")
 

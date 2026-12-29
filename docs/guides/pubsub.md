@@ -1,93 +1,142 @@
-# Redis Pub/Sub
+# Pub/Sub with Mesa and standalone applications
 
-`pubsub` provides a Redis Streams based component for cross-instance publish and subscribe with consumer groups.
+The standalone [Pub/Sub module](../../pubsub/README.md) includes an in-process
+memory stream and supports [Redis Streams](../../pubsub/stream/redis/README.md)
+and custom backends. Register handlers with
+`Service.Subscribe`, call `Service.Start` before publishing and drain workers
+with `Service.Stop`. The [runtime example](../../pubsub/testdata/runtime/main.go)
+shows automatic retry and acknowledgement. For manual consumption, open a
+consumer through `Stream.Subscribe` and read with `Consumer.Receive`.
 
-## Included capabilities
+Each subscription bounds outstanding work by its concurrency setting.
+The default policy reports and acknowledges a failed message after one
+attempt. Configure `RetryPolicy` to request more attempts. Monitor terminal
+errors through `Service.Wait` and close the stream after workers have exited.
 
-- Publish messages to a topic backed by Redis Streams
-- Register subscriptions before Mesa runtime starts
-- Competing consumers within one consumer group
-- Fan-out delivery through different consumer groups
-- Retry failed deliveries with configurable backoff
-- Ack on success and dead-letter on max delivery attempts
+Memory queues are bounded and disappear on stream close or process exit.
+Named groups retain messages while offline. A full group blocks delivery to
+all groups on that topic and the publisher receives `pubsub.ErrStreamFull`
+immediately. See the [memory example](../../pubsub/testdata/memory/main.go)
+for an immediate retry and acknowledgement.
 
-## Basic usage
+## Mesa integration
 
-Use your application context as `ctx` and cancel it to stop the worker.
-Import `github.com/Jinchenyuan/wego/integration/redis` as `redis` and
-`github.com/Jinchenyuan/wego/integration/pubsub` as `mesapubsub`. Use
-`github.com/Jinchenyuan/wego/pubsub` for message and subscription types.
+Run the [memory example](../../examples/pubsub/main.go) from the repository
+root with `go run ./examples/pubsub`. It registers a handler, starts Mesa,
+publishes one event and drains the worker. The default service name is
+`pubsub`. Use `mesapubsub.Get(m)` or `mesapubsub.MustGet(m)` to borrow it.
+
+Choose one backend for each service.
+
+| Backend | Ownership |
+| --- | --- |
+| `mesapubsub.Memory(memory.WithCapacity(1024))` | Mesa creates and closes a private in-process stream |
+| `mesapubsub.FromStream(stream)` | The caller closes the supplied stream after Mesa finishes |
+| `mesapubsubredis.Backend(opts...)` | The adapter borrows the client managed by `integration/redis` |
+
+Memory and custom stream applications can omit both Redis imports and the
+Redis resource. For a Redis worker, the following setup uses an application
+handler and a named component.
 
 ```go
-mesa, err := wego.New(
-	redis.WithConfig(redis.Config{Addr: "127.0.0.1:6379"}),
-	mesapubsub.WithConfig(mesapubsub.Config{}),
+import (
+    "context"
+    "time"
+
+    "github.com/Jinchenyuan/wego"
+    mesapubsub "github.com/Jinchenyuan/wego/integration/pubsub"
+    mesapubsubredis "github.com/Jinchenyuan/wego/integration/pubsub/redis"
+    "github.com/Jinchenyuan/wego/integration/redis"
+    "github.com/Jinchenyuan/wego/pubsub"
+    redisstream "github.com/Jinchenyuan/wego/pubsub/stream/redis"
 )
-if err != nil {
-	panic(err)
+
+func run(ctx context.Context, addr string, process pubsub.HandlerFunc) error {
+    m, err := wego.New(
+        wego.WithHttpPort(8080),
+        redis.WithConfig(redis.Config{Addr: addr}),
+        mesapubsub.WithConfig(mesapubsub.Config{
+            Name: "events",
+            Backend: mesapubsubredis.Backend(redisstream.WithPrefix("orders")),
+            Metrics: true,
+            Tracing: true,
+            Options: []pubsub.Option{
+                pubsub.WithHandlerTimeout(5*time.Second),
+                pubsub.WithGroupStats(15*time.Second),
+            },
+            Subscriptions: []pubsub.Subscription{{
+                Topic: "orders.created", Group: "inventory", Concurrency: 8,
+                Handler: process, DeadLetter: true,
+                Retry: pubsub.RetryPolicy{Backoff: []time.Duration{time.Second}},
+            }},
+        }),
+    )
+    if err != nil {
+        return err
+    }
+    defer m.Shutdown(context.Background())
+    return m.Run(ctx)
 }
-defer mesa.Shutdown(context.Background())
-
-pubsubSvc := mesapubsub.MustGet(mesa)
-
-pubsubSvc.MustSubscribe(pubsub.Subscription{
-	Topic: "order.created",
-	Group: "billing",
-	Handler: pubsub.HandlerFunc(func(ctx context.Context, delivery *pubsub.Delivery) error {
-		fmt.Println("received:", delivery.Message.Type, string(delivery.Message.Data))
-		return nil
-	}),
-})
-
-_, err = pubsubSvc.Publish(context.Background(), "order.created", pubsub.Message{
-	Key:  "order-123",
-	Type: "order.created",
-	Data: []byte(`{"id":"123"}`),
-})
-if err != nil {
-	panic(err)
-}
-if err := mesa.Run(ctx); err != nil {
-	panic(err)
-}
 ```
 
-## Delivery and retries
+Register multiple components with unique names. Before Run, use
+`mesapubsub.MustGet(m, "events").Subscribe(sub)` for additional registrations.
+Mesa starts consumers in Run. Wait for startup before publishing to memory.
+The backend and any explicit name override native service options.
 
-- subscriptions must be registered before `mesa.Run(ctx)`
-- handlers must be idempotent because delivery is at least once
-- one `topic + group` maps to one handler within a process
-- use different consumer groups when the same topic needs fan-out
-- handler failures are re-published through an internal retry queue using the configured backoff policy
-- Redis isolates retry queues by `topic + group` and atomically schedules each retry while acknowledging the source entry
-- `mesapubsub.WithConfig` requires a configured Redis client
+Metrics and tracing are opt-in. Metrics appear on the existing `/metrics`
+endpoint alongside other Mesa metrics. An application observer still receives
+events. Group collection stays off until requested. Tracing uses the Mesa
+provider and propagates W3C trace context and baggage. Configure Mesa
+[telemetry](configuration.md) to export spans.
 
-Pub/Sub can also be configured with framework-level fields such as `Name`, `RetryPolicy`, `StreamPrefix`, `StreamMaxLen`, `StreamBlock`, `StreamReadCount`, and dead-letter options through `mesapubsub.Config`.
+### Runtime failures and shutdown
 
-## Pub/Sub integration tests
+A startup failure rolls back the services already started. A terminal failure
+during consumption marks `component.events` unhealthy and makes `/readyz`
+return 503. The failure is visible even while other accepted deliveries drain.
+The process stays live, and HTTP, RPC and other Pub/Sub services keep running.
+A load balancer using readiness may remove the entire instance from traffic.
+The application decides whether to restart the process. Use `svc.Wait(ctx)`
+after startup for the underlying error. A stopped service is single-use.
 
-The Redis-backed integration tests for `pubsub` are opt-in and use the `integration` build tag.
+Handler errors, retries, successful dead-letter transitions and failed stats
+reads do not fail the component probe. Redis retains its own resource check.
+On shutdown, Mesa waits for accepted messages to settle. If the stop deadline
+expires, workers receive cancellation and cleanup continues in the background.
+Wait for Run to return before closing borrowed streams. A handler that ignores
+cancellation can delay resource release. Shutdown and Run report terminal
+consumer errors when the application stops.
 
-**Use an isolated test database.** The suite flushes the selected database
-during cleanup. Set `WEGO_REDIS_TEST_ADDR` to the test server. Optionally set
-`WEGO_REDIS_TEST_PASSWORD` and `WEGO_REDIS_TEST_DB` (default `15`).
+### Local module development
 
-Run the default unit tests.
+The repository uses local module replacements. An external application using
+the checkout must also point `github.com/Jinchenyuan/wego/pubsub` and its
+`/observe` module at their checkout directories. Include `/stream/redis` for
+Redis applications. Go does not inherit dependency modules' replacements.
 
-```bash
-go test ./pubsub
+## Stream options and examples
+
+The Redis adapter accepts a caller-owned go-redis client. A named group
+starts at the earliest retained message by default. The runtime renews active
+leases automatically. Use `RetryPolicy.Backoff` for persistent delayed retries
+and set `Subscription.DeadLetter` to retain exhausted failures. Query them
+with `stream.DeadLetters`. Schedule `TrimBefore` explicitly to remove old
+entries that all groups have finished. The dedicated
+[Redis guide](../../pubsub/stream/redis/README.md) covers usage and operations.
+
+For tracing, slow-operation logs and Prometheus metrics, add the optional
+[observe module](../../pubsub/observe/README.md). Periodic backlog snapshots
+require explicit `WithGroupStats` registration alongside an observer.
+
+For a local custom stream, follow the [external example](../../pubsub/testdata/standalone/main.go).
+Use `streamtest.Run` to check a backend against the shared stream contract.
+Run the examples and standalone checks from the repository root.
+
+```sh
+go run -C pubsub ./testdata/runtime
+go run -C pubsub ./testdata/memory
+go test -C pubsub -race ./...
+go run -C pubsub/observe ./example
+go test -C pubsub/observe -race ./...
 ```
-
-Run the Redis integration tests.
-
-```bash
-WEGO_REDIS_TEST_ADDR=127.0.0.1:6379 go test -tags=integration ./pubsub
-```
-
-Run the main module tests without integration tests.
-
-```bash
-go test ./...
-```
-
-If `WEGO_REDIS_TEST_ADDR` is not set or Redis is unreachable, the integration tests are skipped.

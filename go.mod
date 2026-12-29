@@ -3,6 +3,9 @@ module github.com/Jinchenyuan/wego
 go 1.26.0
 
 require (
+	github.com/Jinchenyuan/wego/pubsub v0.1.0
+	github.com/Jinchenyuan/wego/pubsub/observe v0.1.0
+	github.com/Jinchenyuan/wego/pubsub/stream/redis v0.1.0
 	github.com/Jinchenyuan/wego/rpc v0.1.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/redis/go-redis/v9 v9.18.0
@@ -80,3 +83,9 @@ require (
 )
 
 replace github.com/Jinchenyuan/wego/rpc => ./rpc
+
+replace github.com/Jinchenyuan/wego/pubsub => ./pubsub
+
+replace github.com/Jinchenyuan/wego/pubsub/observe => ./pubsub/observe
+
+replace github.com/Jinchenyuan/wego/pubsub/stream/redis => ./pubsub/stream/redis

@@ -18,14 +18,14 @@ func TestIntegrationDependencyBoundaries(t *testing.T) {
 		root + "/internal/infrastructure/postgres", root + "/internal/infrastructure/redis",
 	}
 	forbidden := map[string][]string{
-		root:                           core,
-		root + "/telemetry":            core,
-		root + "/integration/postgres": {redis},
-		root + "/integration/reminder": {redis},
-		root + "/integration/redis":    {bun},
-		root + "/integration/pubsub":   {bun},
-		root + "/pubsub":               {bun, root + "/integration"},
-		root + "/reminder":             {redis, root + "/integration"},
+		root:                               core,
+		root + "/telemetry":                core,
+		root + "/integration/postgres":     {redis},
+		root + "/integration/pubsub":       {redis, bun},
+		root + "/integration/pubsub/redis": {bun},
+		root + "/integration/reminder":     {redis},
+		root + "/integration/redis":        {bun},
+		root + "/reminder":                 {redis, root + "/integration"},
 	}
 	args := []string{"list", "-mod=readonly", "-f", `{{.ImportPath}} {{join .Deps " "}}`}
 	for pkg := range forbidden {
@@ -42,7 +42,7 @@ func TestIntegrationDependencyBoundaries(t *testing.T) {
 		}
 		pkg := fields[0]
 		for _, dep := range fields[1:] {
-			if dep == root && (pkg == root+"/pubsub" || pkg == root+"/reminder") {
+			if dep == root && pkg == root+"/reminder" {
 				t.Errorf("%s imports Mesa", pkg)
 			}
 			for _, prefix := range forbidden[pkg] {

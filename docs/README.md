@@ -12,7 +12,7 @@ in the guides assume the repository root unless a command changes directories.
 | Serve HTTP or TCP and deploy the HTTP example | [Authentication, servers and deployment](guides/http.md) |
 | Register components | [Component registry and optional integrations](guides/components.md) |
 | Schedule persistent reminders | [PostgreSQL Reminder](guides/reminder.md) |
-| Publish and consume events | [Redis Pub/Sub](guides/pubsub.md) |
+| Publish and consume messages | [Standalone Pub/Sub and Mesa integration](guides/pubsub.md) |
 | Start local dependencies | [Docker Compose and Apple container](../deploy/README.md) |
 | Measure RPC performance | [Benchmark commands](../benchmarks/rpc/README.md) |
 | Review past results | [Benchmark archive](benchmarks/README.md) and [RPC optimization history](rpc/optimization-plan.md) |

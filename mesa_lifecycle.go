@@ -20,6 +20,14 @@ const (
 
 type stopper interface{ Stop(context.Context) error }
 
+// Components that continue cleanup after a Stop timeout expose Wait so Mesa
+// can keep shared resources alive until their workers have exited.
+type drainingComponent interface {
+	Component
+	stopper
+	Wait(context.Context) error
+}
+
 func (m *Mesa) State() RuntimeState {
 	m.runtimeMu.RLock()
 	defer m.runtimeMu.RUnlock()
@@ -132,14 +140,19 @@ func (m *Mesa) Shutdown(ctx context.Context) error {
 // A startup failure is reported by Run, not by subsequent Shutdown calls.
 func (m *Mesa) finishShutdown(ctx context.Context) error {
 	var result error
+	var draining []drainingComponent
 	for i := len(m.started) - 1; i >= 0; i-- {
 		s := m.started[i]
-		// Even with no remaining budget, close both built-in listeners.
-		if ctx.Err() != nil && s != m.native && s != m.httpServer {
+		// Signal forced cancellation even if an earlier stop used the budget.
+		component, canDrain := s.(drainingComponent)
+		if ctx.Err() != nil && !canDrain && s != m.native && s != m.httpServer {
 			continue
 		}
 		if err := s.Stop(ctx); err != nil {
 			result = errors.Join(result, err)
+			if canDrain && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				draining = append(draining, component)
+			}
 			if s == m.httpServer && ctx.Err() != nil {
 				// Shutdown stops accepting connections but leaves active
 				// requests running when the drain deadline expires.
@@ -148,6 +161,20 @@ func (m *Mesa) finishShutdown(ctx context.Context) error {
 		}
 	}
 	m.started = nil
+	if len(draining) != 0 {
+		go func(result error) {
+			background := context.WithoutCancel(ctx)
+			for _, component := range draining {
+				result = errors.Join(result, component.Wait(background))
+			}
+			m.completeShutdown(background, result)
+		}(result)
+		return result
+	}
+	return m.completeShutdown(ctx, result)
+}
+
+func (m *Mesa) completeShutdown(ctx context.Context, result error) error {
 	if err := m.releaseResources(ctx); err != nil {
 		result = errors.Join(result, err)
 	}
