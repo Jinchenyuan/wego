@@ -1,0 +1,11 @@
+services:
+  redis:
+    restart: always
+    image: redis:7.4.0
+    container_name: redis-label
+    volumes:
+      - ./redis-data:/data
+    # The Compose instance uses AOF without a password. Apple container uses conf/redis.conf.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"

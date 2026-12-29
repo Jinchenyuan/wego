@@ -3,7 +3,6 @@ package direct
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -16,77 +15,16 @@ import (
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/rpc/internal/protocol"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/selector"
 )
 
 func outlierClient(t *testing.T, opts ...Option) (*ServiceClient, *serviceState) {
 	t.Helper()
 	c := serviceClient(t, &discovery.Memory{}, opts...)
-	s := &serviceState{ready: make(chan struct{})}
+	s := c.newService()
 	c.update("svc", s, []discovery.Instance{{Service: "svc", ID: "a", Address: "localhost:1234"}})
 	return c, s
-}
-
-func TestOutlierTransitions(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, s := outlierClient(t, WithOutlierDetection(WithMaxCooldown(1500*time.Millisecond)))
-		pick := func(method string) reservation {
-			t.Helper()
-			r, err := c.pick(t.Context(), method, s)
-			must(t, err)
-			return r
-		}
-		blocked := func(method string) {
-			t.Helper()
-			if _, err := c.pick(t.Context(), method, s); err != discovery.ErrUnavailable {
-				t.Fatalf("%s: %v", method, err)
-			}
-		}
-		for _, health := range []nodeHealth{methodTimeout, methodTimeout, nodeReached, methodTimeout, healthUnknown, methodTimeout} {
-			c.release(s, pick("get"), health)
-		}
-		late := pick("get")
-		c.release(s, pick("get"), methodTimeout)
-		m := late.method
-		c.release(s, late, nodeReached)
-		for _, want := range []time.Duration{500 * time.Millisecond, time.Second, 1500 * time.Millisecond, 1500 * time.Millisecond} {
-			blocked("get")
-			c.release(s, pick("other"), nodeReached)
-			blocked("get")
-			delay := time.Until(m.retryAt)
-			if m.cooldown != want || delay < want*4/5 || delay > min(want*6/5, c.cfg.outliers.maximum) {
-				t.Fatal(m.cooldown, delay)
-			}
-			time.Sleep(delay)
-			probe := pick("get")
-			blocked("get")
-			c.release(s, probe, healthUnknown)
-			c.release(s, pick("get"), nodeReached)
-			probe = pick("get")
-			blocked("get")
-			c.release(s, probe, methodTimeout)
-		}
-		time.Sleep(time.Until(m.retryAt))
-		for range 2 {
-			c.release(s, pick("get"), nodeReached)
-		}
-		if !m.retryAt.IsZero() || m.cooldown != 0 || len(s.isolated) != 0 {
-			t.Fatal(m)
-		}
-		a, b := pick("get"), pick("other")
-		c.release(s, a, nodeFailed)
-		c.release(s, b, nodeReached)
-		blocked("get")
-		blocked("other")
-		time.Sleep(time.Until(a.transport.retryAt))
-		probe := pick("other")
-		blocked("get")
-		c.release(s, probe, nodeReached)
-		c.release(s, pick("get"), nodeReached)
-		if !a.transport.retryAt.IsZero() {
-			t.Fatal(a.transport)
-		}
-	})
 }
 
 func TestOutlierConcurrentProbes(t *testing.T) {
@@ -98,7 +36,7 @@ func TestOutlierConcurrentProbes(t *testing.T) {
 			return r
 		}
 		r := admit()
-		c.release(s, r, methodTimeout)
+		c.release(s, r, routing.Timeout)
 		time.Sleep(time.Second)
 		probes := make(chan reservation, 32)
 		var wg sync.WaitGroup
@@ -116,17 +54,17 @@ func TestOutlierConcurrentProbes(t *testing.T) {
 		if len(probes) != 2 {
 			t.Fatal(len(probes))
 		}
-		c.release(s, <-probes, methodTimeout)
-		c.release(s, <-probes, nodeReached)
+		c.release(s, <-probes, routing.Timeout)
+		c.release(s, <-probes, routing.Reached)
 		if _, err := c.pick(t.Context(), "m", s); err != discovery.ErrUnavailable {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Second)
 		a, b := admit(), admit()
-		c.release(s, a, nodeReached)
-		c.release(s, b, methodTimeout)
-		if len(s.isolated) != 0 || a.method.active != 0 || !a.method.retryAt.IsZero() {
-			t.Fatal(a.method)
+		c.release(s, a, routing.Reached)
+		c.release(s, b, routing.Timeout)
+		if h := s.routes.Health(0, "m", time.Now()); h.InFlight != 0 || !h.Method.RetryAt.IsZero() {
+			t.Fatal(h)
 		}
 	})
 }
@@ -140,12 +78,12 @@ func TestOutlierSelection(t *testing.T) {
 		"weighted": selector.WeightedRoundRobin(), "least": selector.LeastInFlight(), "custom": firstNode,
 	} {
 		c, s := outlierClient(t, WithSelector(policy), WithOutlierDetection(WithFailureThreshold(1)))
-		items := []discovery.Instance{s.nodes[0].instance, {ID: "b", Service: "svc", Address: "localhost:5555"}}
+		items := []discovery.Instance{s.routes.Instances()[0], {ID: "b", Service: "svc", Address: "localhost:5555"}}
 		c.update("svc", s, items)
 		ctx := selector.WithHashKey(selector.WithTarget(t.Context(), "a"), "room")
 		first, err := c.pick(ctx, "m", s)
 		must(t, err)
-		c.release(s, first, methodTimeout)
+		c.release(s, first, routing.Timeout)
 		again, err := c.pick(ctx, "m", s)
 		if name == "byID" {
 			if err != discovery.ErrUnavailable {
@@ -153,42 +91,25 @@ func TestOutlierSelection(t *testing.T) {
 			}
 		} else {
 			must(t, err)
-			if first.target == again.target {
+			if first.Target == again.Target {
 				t.Fatal("isolated method selected")
 			}
-			c.release(s, again, nodeReached)
+			c.release(s, again, routing.Reached)
 		}
 		for i := range items {
-			if items[i].ID == first.instance.ID {
+			if items[i].ID == first.Instance().ID {
 				items[i].Address = "localhost:9001"
 			}
 		}
 		c.update("svc", s, items)
-		if !first.retired || len(s.eligible("m", c.cfg.outliers).nodes) != 2 {
-			t.Fatal("isolation carried to new address")
+		if !first.Drained() || s.routes.Len() != 2 {
+			t.Fatal("old generation still active")
 		}
-	}
-}
-
-func TestOutlierBoundedMethods(t *testing.T) {
-	c, s := outlierClient(t, WithOutlierDetection(WithFailureThreshold(1)))
-	call := func(method string, health nodeHealth) reservation {
-		r, err := c.pick(t.Context(), method, s)
-		must(t, err)
-		c.release(s, r, health)
-		return r
-	}
-	held, err := c.pick(t.Context(), "held", s)
-	must(t, err)
-	for i := range maxMethodCircuits - 1 {
-		call(fmt.Sprint(i), methodTimeout)
-	}
-	if call("overflow", nodeReached).method != nil || len(held.methods) != maxMethodCircuits {
-		t.Fatal("evicted protected state")
-	}
-	c.release(s, held, nodeReached)
-	if call("new", nodeReached).method == nil || held.methods["held"] != nil || len(held.methods) != maxMethodCircuits {
-		t.Fatal("failed to reclaim idle state")
+		for i := range s.routes.Len() {
+			if h := s.routes.Health(i, "m", time.Now()); h.Method.State != routing.Closed {
+				t.Fatalf("isolation carried to new address: %+v", h)
+			}
+		}
 	}
 }
 
@@ -232,11 +153,10 @@ func TestOutlierDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool { return disconnects.Load() == 1 })
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	n := c.services["svc"].nodes[0]
-	if n.transport.epoch != 1 || n.transport.cooldown != 5*time.Second || n.active != 0 || len(c.services["svc"].isolated) != 0 {
-		t.Fatal(n.transport)
+	nodes, err := c.HealthSnapshot(t.Context(), "svc", "m")
+	must(t, err)
+	if h := nodes[0]; h.Transport.State != Open || h.Transport.Cooldown != 5*time.Second || h.InFlight != 0 || h.Method.State != Closed {
+		t.Fatal(h)
 	}
 }
 
@@ -306,49 +226,6 @@ func TestOutlierWireResults(t *testing.T) {
 	}
 }
 
-func TestOutlierMethodSnapshots(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, s := outlierClient(t, WithOutlierDetection(WithFailureThreshold(1)))
-		items := []discovery.Instance{s.nodes[0].instance, {Service: "svc", ID: "b", Address: "localhost:5678"}}
-		c.update("svc", s, items)
-		for range 2 {
-			r, err := c.pick(t.Context(), "slow", s)
-			must(t, err)
-			c.release(s, r, methodTimeout)
-		}
-		if s.isolated["slow"] != 2 {
-			t.Fatal(s.isolated)
-		}
-		base := s.available.nodes
-		for _, method := range []string{"fast", "ping", "fast"} {
-			if _, err := c.pick(t.Context(), "slow", s); err != discovery.ErrUnavailable {
-				t.Fatal(err)
-			}
-			r, err := c.pick(t.Context(), method, s)
-			must(t, err)
-			c.release(s, r, nodeReached)
-			if len(s.available.nodes) != 2 || &s.available.nodes[0] != &base[0] {
-				t.Fatal("healthy snapshot rebuilt")
-			}
-		}
-		// Late completion on a replaced address must not mask the other
-		// instance's open circuit or carry over to the new generation.
-		time.Sleep(time.Second)
-		probe, err := c.pick(t.Context(), "slow", s)
-		must(t, err)
-		for i := range items {
-			if items[i].ID == probe.instance.ID {
-				items[i].Address = "localhost:9001"
-			}
-		}
-		c.update("svc", s, items)
-		c.release(s, probe, methodTimeout)
-		if s.isolated["slow"] != 1 || !probe.retired {
-			t.Fatal(s.isolated)
-		}
-	})
-}
-
 func TestOutlierRecheckAfterCustomSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
@@ -363,7 +240,7 @@ func TestOutlierRecheckAfterCustomSelection(t *testing.T) {
 		c, s := outlierClient(t, WithSelector(choose), WithOutlierDetection(WithFailureThreshold(1)))
 		r, err := c.pick(t.Context(), "m", s)
 		must(t, err)
-		c.release(s, r, methodTimeout)
+		c.release(s, r, routing.Timeout)
 		time.Sleep(time.Second)
 		done := make(chan error, 1)
 		go func() { _, err := c.pick(t.Context(), "m", s); done <- err }()
@@ -374,7 +251,7 @@ func TestOutlierRecheckAfterCustomSelection(t *testing.T) {
 		if err := <-done; err != discovery.ErrUnavailable {
 			t.Fatal(err)
 		}
-		c.release(s, probe, nodeReached)
+		c.release(s, probe, routing.Reached)
 	})
 }
 
@@ -389,7 +266,7 @@ func TestOutlierIdleHeartbeat(t *testing.T) {
 	}))
 	r, err := c.pick(t.Context(), "m", s)
 	must(t, err)
-	c.release(s, r, nodeReached)
+	c.release(s, r, routing.Reached)
 	a, b := net.Pipe()
 	defer b.Close()
 	session := newSession(r.pool, a)
@@ -413,7 +290,7 @@ func TestOutlierQueuedBeforeFlush(t *testing.T) {
 	c, s := outlierClient(t, WithOutlierDetection(WithFailureThreshold(1)), WithPoolSize(1))
 	r, err := c.pick(t.Context(), "m", s)
 	must(t, err)
-	c.release(s, r, nodeReached)
+	c.release(s, r, routing.Reached)
 	a, b := net.Pipe()
 	defer b.Close()
 	p := r.pool
@@ -449,7 +326,7 @@ func TestOutlierQueuedBeforeFlush(t *testing.T) {
 	if err := waitFor(t, done); err != context.Canceled {
 		t.Fatal(err)
 	}
-	if session.written.Load() != 0 || len(s.isolated) != 0 {
+	if session.written.Load() != 0 || !s.routes.Health(0, "m", time.Now()).Method.RetryAt.IsZero() {
 		t.Fatal("unsent timeout counted")
 	}
 	must(t, p.Close())

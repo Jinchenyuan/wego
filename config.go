@@ -3,11 +3,11 @@ package wego
 import (
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
 	"github.com/Jinchenyuan/wego/logger"
+	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/telemetry"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -15,15 +15,12 @@ import (
 // Config is the validated, typed configuration surface for a Mesa runtime.
 // Loading files, environment variables, and secrets remains the application's responsibility.
 type Config struct {
-	Profile     Profile
-	LogLevel    string
-	Telemetry   telemetry.Config
-	HTTP        HTTPConfig
-	RPC         RPCConfig
-	PostgresDSN string
-	Redis       RedisConfig
-	Etcd        clientv3.Config
-	Components  ComponentsConfig
+	Profile   Profile
+	LogLevel  string
+	Telemetry telemetry.Config
+	HTTP      HTTPConfig
+	RPC       RPCConfig
+	Etcd      clientv3.Config
 }
 
 // ConfigError identifies an invalid configuration field.
@@ -33,6 +30,50 @@ type ConfigError struct {
 }
 
 func (e *ConfigError) Error() string { return fmt.Sprintf("config %s: %s", e.Field, e.Message) }
+
+// prepare validates the final option values before New changes global state
+// or opens any resources. A registry can be supplied after Config.Options.
+func (o *options) prepare() error {
+	o.HTTPConfig.Port = o.HttpPort
+	if strings.TrimSpace(o.Telemetry.ServiceName) == "" {
+		o.Telemetry.ServiceName = strings.TrimSpace(o.profile.Name)
+	}
+	cfg := Config{
+		Profile:   o.profile,
+		Telemetry: o.Telemetry,
+		HTTP:      o.HTTPConfig,
+		RPC:       o.rpc,
+		Etcd:      o.EtcdConfig,
+	}
+	result := errors.Join(cfg.Validate(), o.validateExtensions())
+	if o.registrySet {
+		if rpc.IsNil(o.nativeRegistry) {
+			result = errors.Join(result, fmt.Errorf("%w: nil registry", ErrWegoRPCNotConfigured))
+		}
+	} else if len(o.EtcdConfig.Endpoints) == 0 && (o.rpc != (RPCConfig{}) || len(o.nativeOptions) != 0 || o.routingTelemetry) {
+		result = errors.Join(result, ErrEtcdNotConfigured)
+	}
+	return result
+}
+
+// ValidateOptions applies the same checks as New without opening resources
+// or publishing a runtime. Include registry overrides and all integrations.
+func ValidateOptions(opts ...Options) error {
+	_, err := prepareOptions(opts)
+	return err
+}
+
+func prepareOptions(opts []Options) (options, error) {
+	var o options
+	for _, opt := range opts {
+		if opt == nil {
+			return o, &ConfigError{Field: "options", Message: "nil option"}
+		}
+		opt(&o)
+	}
+	err := o.prepare()
+	return o, err
+}
 
 func (c Config) Validate() error {
 	result := c.RPC.validate()
@@ -53,17 +94,16 @@ func (c Config) Validate() error {
 			invalid("telemetry.otlp_endpoint", "is required when telemetry is enabled")
 		}
 	}
-	for field, value := range map[string]time.Duration{
-		"http.read_header_timeout": c.HTTP.ReadHeaderTimeout,
-		"http.read_timeout":        c.HTTP.ReadTimeout,
-		"http.write_timeout":       c.HTTP.WriteTimeout,
-		"http.idle_timeout":        c.HTTP.IdleTimeout,
-		"http.request_timeout":     c.HTTP.RequestTimeout,
-	} {
+	duration := func(field string, value time.Duration) {
 		if value < 0 {
 			invalid(field, "must not be negative")
 		}
 	}
+	duration("http.read_header_timeout", c.HTTP.ReadHeaderTimeout)
+	duration("http.read_timeout", c.HTTP.ReadTimeout)
+	duration("http.write_timeout", c.HTTP.WriteTimeout)
+	duration("http.idle_timeout", c.HTTP.IdleTimeout)
+	duration("http.request_timeout", c.HTTP.RequestTimeout)
 	if c.HTTP.MaxHeaderBytes < 0 {
 		invalid("http.max_header_bytes", "must not be negative")
 	}
@@ -73,16 +113,11 @@ func (c Config) Validate() error {
 	if c.HTTP.AccessLogSampleRate < 0 || c.HTTP.AccessLogSampleRate > 1 {
 		invalid("http.access_log_sample_rate", "must be between 0 and 1")
 	}
-	if c.HTTP.SlowRequestThreshold < 0 {
-		invalid("http.slow_request_threshold", "must not be negative")
-	}
-	if c.Redis.Addr != "" {
-		if _, _, err := net.SplitHostPort(c.Redis.Addr); err != nil {
-			invalid("redis.addr", "must use host:port format")
-		}
-		if c.Redis.DB < 0 {
-			invalid("redis.db", "must not be negative")
-		}
+	duration("http.slow_request_threshold", c.HTTP.SlowRequestThreshold)
+	duration("etcd.dial_timeout", c.Etcd.DialTimeout)
+	duration("etcd.auto_sync_interval", c.Etcd.AutoSyncInterval)
+	if c.Etcd.MaxCallRecvMsgSize > 0 && c.Etcd.MaxCallSendMsgSize > c.Etcd.MaxCallRecvMsgSize {
+		invalid("etcd.max_call_recv_msg_size", "must be at least the send limit")
 	}
 	for i, endpoint := range c.Etcd.Endpoints {
 		if strings.TrimSpace(endpoint) == "" {
@@ -92,18 +127,6 @@ func (c Config) Validate() error {
 	if (c.Etcd.Username == "") != (c.Etcd.Password == "") {
 		invalid("etcd.auth", "username and password must be configured together")
 	}
-	if c.Components.PubSub.Enabled && c.Redis.Addr == "" {
-		invalid("components.pubsub", "requires redis.addr")
-	}
-	if c.Components.Reminder.Enabled && strings.TrimSpace(c.PostgresDSN) == "" {
-		invalid("components.reminder", "requires postgres_dsn")
-	}
-	if c.Components.Reminder.Enabled && c.Components.Reminder.Notifier == nil {
-		invalid("components.reminder.notifier", "is required")
-	}
-	if c.Components.Reminder.DispatchConcurrency < 0 {
-		invalid("components.reminder.dispatch_concurrency", "must not be negative")
-	}
 	return result
 }
 
@@ -112,19 +135,12 @@ func (c Config) Options() ([]Options, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	telemetryConfig := c.Telemetry
-	if strings.TrimSpace(telemetryConfig.ServiceName) == "" {
-		telemetryConfig.ServiceName = strings.TrimSpace(c.Profile.Name)
-	}
 	return []Options{
 		WithProfile(c.Profile),
 		WithLogLevel(logger.ParseLevel(c.LogLevel)),
-		WithTelemetry(telemetryConfig),
+		WithTelemetry(c.Telemetry),
 		WithHTTPConfig(c.HTTP),
 		WithRPCConfig(c.RPC),
-		WithDSN(c.PostgresDSN),
-		WithRedisConfig(c.Redis),
 		WithEtcdConfig(c.Etcd),
-		WithComponents(c.Components),
 	}, nil
 }

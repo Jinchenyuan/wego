@@ -1,4 +1,4 @@
-package remoteexample
+package remoteexample_test
 
 import (
 	"context"
@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego"
-	"github.com/Jinchenyuan/wego/examples/remote/internal/detail"
+	"github.com/Jinchenyuan/wego/internal/rpctest"
+	"github.com/Jinchenyuan/wego/internal/rpctest/detail"
 	"github.com/Jinchenyuan/wego/rpc/direct"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 )
@@ -28,14 +29,14 @@ func TestOrdersBlockedDiscovery(t *testing.T) {
 	for _, mode := range []string{"cancel", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
 			reg := &blockedDiscovery{started: make(chan struct{})}
-			m := rpcMesa(t, wego.WithWegoRPCRegistry(reg))
+			m := rpctest.NewMesa(t, wego.WithWegoRPCRegistry(reg))
 			proxy, err := detail.NewDetails(m)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			order := detailedOrder()
+			order := rpctest.NewDetailedOrder()
 			done := make(chan error, 1)
 			go func() { _, err := proxy.Preview(ctx, order); done <- err }()
 			select {

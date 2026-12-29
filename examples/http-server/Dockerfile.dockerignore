@@ -3,6 +3,10 @@
 .agents
 .codex
 third_party
+deploy
+benchmarks
+docs
+internal/rpctest
 **/*_test.go
 *.local
 *.env

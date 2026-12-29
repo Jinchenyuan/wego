@@ -40,7 +40,7 @@ func Migrate(ctx context.Context, db *bun.DB) error {
 	for _, name := range names {
 		version := strings.TrimSuffix(name, path.Ext(name))
 		var exists bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wego_schema_migrations WHERE component = 'reminder' AND version = $1)`, version).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wego_schema_migrations WHERE component = 'reminder' AND version = ?)`, version).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
@@ -53,7 +53,7 @@ func Migrate(ctx context.Context, db *bun.DB) error {
 		if _, err = tx.ExecContext(ctx, string(sql)); err != nil {
 			return fmt.Errorf("apply reminder migration %s: %w", version, err)
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO wego_schema_migrations (component, version) VALUES ('reminder', $1)`, version); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO wego_schema_migrations (component, version) VALUES ('reminder', ?)`, version); err != nil {
 			return err
 		}
 	}

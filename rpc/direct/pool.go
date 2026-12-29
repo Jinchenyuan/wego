@@ -10,6 +10,7 @@ import (
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"github.com/Jinchenyuan/wego/rpc/internal/protocol"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/internal/transport"
 )
 
@@ -261,27 +262,18 @@ func (p *Pool) Call(ctx context.Context, service, method string, req, rsp any, o
 
 // Record health at the transport boundary. A codec error can itself wrap
 // io.EOF or net.Error and must never quarantine a healthy instance.
-type nodeHealth uint8
-
-const (
-	healthUnknown nodeHealth = iota
-	nodeReached
-	nodeFailed
-	methodTimeout
-)
-
-func transportFailure(ctx context.Context, err error) (nodeHealth, error) {
+func transportFailure(ctx context.Context, err error) (routing.Outcome, error) {
 	if ctx.Err() != nil || err == ErrBusy || err == ErrClosed {
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
-	return nodeFailed, err
+	return routing.Failed, err
 }
 
 // call shares the original deadline with discovery and node selection.
-func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o rpc.CallOptions, until time.Time, rtt *time.Duration) (nodeHealth, error) {
+func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o rpc.CallOptions, until time.Time, rtt *time.Duration) (routing.Outcome, error) {
 	enc, err := codec.Lookup(o.Codec)
 	if err != nil {
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
 	s, err := p.acquire(ctx)
 	if err != nil {
@@ -289,12 +281,12 @@ func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o
 	}
 	defer p.release(s)
 	if err := ctx.Err(); err != nil {
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
 	buf := p.buffers.Take(s.conn, p.cfg.limits)
 	if err := p.cfg.encodeRequest(ctx, buf, service, method, o.Metadata, enc, req); err != nil {
 		p.buffers.Put(buf)
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
 	q := requests.Get().(*request)
 	q.ctx, q.until, q.flags, q.out = ctx, until, uint16(o.Codec), buf
@@ -315,40 +307,40 @@ func (p *Pool) call(ctx context.Context, service, method string, req, rsp any, o
 		defer p.buffers.Put(r.buf)
 	}
 	if r.responseTimeout && ctx.Err() != context.Canceled {
-		return methodTimeout, context.DeadlineExceeded
+		return routing.Timeout, context.DeadlineExceeded
 	}
 	if err := ctx.Err(); err != nil {
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
 	if !time.Now().Before(until) {
-		return healthUnknown, context.DeadlineExceeded
+		return routing.Neutral, context.DeadlineExceeded
 	}
 	if r.err != nil {
 		if r.err == ErrDraining {
-			return nodeFailed, r.err
+			return routing.Failed, r.err
 		}
 		select {
 		case <-s.done:
 			return transportFailure(ctx, r.err)
 		default:
-			return healthUnknown, r.err
+			return routing.Neutral, r.err
 		}
 	}
 	err = decodeResponse(r.frame, p.cfg.limits, enc, rsp, o)
-	if err != nil && (p.onFailure != nil || p.cfg.decay > 0) {
+	if err != nil && (p.onFailure != nil || p.cfg.measureRTT) {
 		// Only a wire error may penalize the endpoint. A user decoder
 		// can return any error, including a framework-shaped timeout.
 		if r.frame.Header.Flags&protocol.FlagError != 0 {
 			switch e := err.(type) {
 			case *rpc.Error:
-				return nodeReached, err
+				return routing.Reached, err
 			case *Error:
 				if e.Code == "deadline_exceeded" {
-					return methodTimeout, err
+					return routing.Timeout, err
 				}
 			}
 		}
-		return healthUnknown, err
+		return routing.Neutral, err
 	}
-	return nodeReached, err
+	return routing.Reached, err
 }

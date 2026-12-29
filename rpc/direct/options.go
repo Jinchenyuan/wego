@@ -1,4 +1,4 @@
-// Package direct provides experimental unary RPC over TCP, with either a
+// Package direct provides unary RPC over TCP, with either a
 // serial connection or a multiplexed connection pool. Calls are never retried.
 package direct
 
@@ -9,6 +9,7 @@ import (
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/rpc/internal/protocol"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/selector"
 )
 
@@ -35,8 +36,8 @@ func (e *Error) Error() string {
 
 type config struct {
 	routing                               RoutingObserver
-	decay                                 time.Duration // Set by NewServiceClient only for Adaptive.
-	outliers                              *outlierConfig
+	measureRTT                            bool // Only service clients with latency feedback need wire timestamps.
+	outliers                              *routing.Outliers
 	clientChain, serverChain              []rpc.Interceptor
 	selector                              selector.Selector
 	selectorSet                           bool

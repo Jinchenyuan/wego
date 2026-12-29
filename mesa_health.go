@@ -1,0 +1,73 @@
+package wego
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+type HealthCheck struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+type HealthStatus struct {
+	OK     bool                   `json:"ok"`
+	State  RuntimeState           `json:"state"`
+	Checks map[string]HealthCheck `json:"checks,omitempty"`
+}
+
+func (m *Mesa) Liveness() HealthStatus {
+	state := m.State()
+	return HealthStatus{OK: state != StateStopping && state != StateStopped, State: state}
+}
+
+func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	m.runtimeMu.RLock()
+	state, handles, etcdCtl := m.state, m.handles, m.etcdCtl
+	m.runtimeMu.RUnlock()
+	status := HealthStatus{OK: state == StateRunning, State: state, Checks: map[string]HealthCheck{}}
+	check := func(name string, err error) {
+		item := HealthCheck{OK: err == nil}
+		if err != nil {
+			item.Error = err.Error()
+			status.OK = false
+		}
+		status.Checks[name] = item
+	}
+	// Handles are immutable after initialization. Shutdown detaches the map.
+	for _, f := range m.opts.resources {
+		if probe := handles[f.Name].Check; probe != nil {
+			check(f.Name, probe(checkCtx))
+		}
+	}
+	if etcdCtl != nil {
+		_, err := etcdCtl.Get(checkCtx, "__wego_health__")
+		check("etcd", err)
+	}
+	rpcCount := 0
+	for _, srv := range m.servers {
+		if native, ok := srv.(*nativeRPC); ok && !native.serving.Load() {
+			continue
+		}
+		if s, ok := srv.(interface{ CheckRegistration(context.Context) error }); ok {
+			rpcCount++
+			key := "rpc"
+			if rpcCount > 1 {
+				key = fmt.Sprintf("rpc.%d", rpcCount)
+			}
+			check(key, s.CheckRegistration(checkCtx))
+		}
+	}
+	// A slow probe can span the transition to shutdown.
+	if state == StateRunning {
+		status.State = m.State()
+		status.OK = status.OK && status.State == StateRunning
+	}
+	return status
+}

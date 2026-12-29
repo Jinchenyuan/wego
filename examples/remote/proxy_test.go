@@ -1,4 +1,4 @@
-package remoteexample
+package remoteexample_test
 
 import (
 	"context"
@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jinchenyuan/wego/remote"
+	example "github.com/Jinchenyuan/wego/examples/remote"
+	"github.com/Jinchenyuan/wego/internal/rpctest"
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"go.opentelemetry.io/otel"
@@ -18,9 +19,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type provider struct{ c rpc.Client }
+type provider struct {
+	c   rpc.Client
+	err error
+}
 
-func (p provider) RPCClient() (rpc.Client, error) { return p.c, nil }
+func (p provider) RPCClient() (rpc.Client, error) { return p.c, p.err }
 
 type spyClient func(context.Context, string, string, any, any, ...rpc.CallOption) error
 
@@ -28,14 +32,26 @@ func (s spyClient) Call(ctx context.Context, service, method string, req, rsp an
 	return s(ctx, service, method, req, rsp, opts...)
 }
 
+func TestProxyDependencies(t *testing.T) {
+	if err := example.RegisterOrdersRemote(nil, example.OrdersService{}); !errors.Is(err, rpc.ErrInvalidHandler) {
+		t.Fatal(err)
+	}
+	var impl *example.OrdersService
+	if err := example.RegisterOrdersRemote(struct{ rpc.Registrar }{}, impl); !errors.Is(err, rpc.ErrInvalidHandler) {
+		t.Fatal(err)
+	}
+	for _, p := range []rpc.ClientProvider{nil, (*provider)(nil), provider{}, provider{c: spyClient(nil)}} {
+		if _, err := example.NewOrdersRemote(p); !errors.Is(err, rpc.ErrInvalidClient) {
+			t.Errorf("provider %#v: got %v, want ErrInvalidClient", p, err)
+		}
+	}
+	unavailable := errors.New("provider unavailable")
+	if _, err := example.NewOrdersRemote(provider{err: unavailable}); err != unavailable {
+		t.Fatalf("provider error changed: %v", err)
+	}
+}
+
 func TestProxyRequest(t *testing.T) {
-	var impl *OrdersService
-	if err := RegisterOrdersRemote(nil, impl); !errors.Is(err, remote.ErrInvalidHandler) {
-		t.Fatal(err)
-	}
-	if _, err := NewOrdersRemote(provider{}); !errors.Is(err, remote.ErrInvalidClient) {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	transportErr := errors.New("transport failure")
@@ -46,12 +62,12 @@ func TestProxyRequest(t *testing.T) {
 		for _, opt := range opts {
 			opt(&o)
 		}
-		if got != ctx || o.Codec != codec.JSON || service != "orders" || method != "OrdersRemoteHandler.Get" || req.(*OrdersRemoteGetRequest).Arg0 != "id" {
+		if got != ctx || o.Codec != codec.JSON || service != "orders" || method != "OrdersRemoteHandler.Get" || req.(*example.OrdersRemoteGetRequest).Arg0 != "id" {
 			t.Error("incorrect request or call options")
 		}
 		return transportErr
 	})
-	orders, err := NewOrdersRemote(provider{c})
+	orders, err := example.NewOrdersRemote(provider{c: c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,14 +81,14 @@ func TestProxyRequest(t *testing.T) {
 	}
 }
 
-type internalService struct{ OrdersService }
+type internalService struct{ example.OrdersService }
 
 func (internalService) Cancel(context.Context, string) error {
 	return errors.New("private database details")
 }
 
 func TestHandlerError(t *testing.T) {
-	err := wegoOrders(t, internalService{}).Cancel(t.Context(), "id")
+	err := rpctest.NewClients(t, internalService{}).Cancel(t.Context(), "id")
 	var public *rpc.Error
 	if !errors.As(err, &public) || public.Code != "internal" || strings.Contains(public.Message, "private") {
 		t.Fatalf("unexpected public error: %v", err)
@@ -109,11 +125,11 @@ func TestRPCSpans(t *testing.T) {
 }
 
 type traceOrders struct {
-	OrdersService
+	example.OrdersService
 	got chan context.Context
 }
 
-func (s traceOrders) Get(ctx context.Context, id string) (Order, error) {
+func (s traceOrders) Get(ctx context.Context, id string) (example.Order, error) {
 	s.got <- ctx
 	return s.OrdersService.Get(ctx, id)
 }
@@ -128,12 +144,12 @@ func TestRPCTracePropagation(t *testing.T) {
 	newMesa := ordersMesas(t, "")
 	provider, caller := newMesa(), newMesa()
 	impl := traceOrders{got: make(chan context.Context, 1)}
-	if err := RegisterOrdersRemote(provider, impl); err != nil {
+	if err := example.RegisterOrdersRemote(provider, impl); err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
+	rpctest.StartMesa(t, provider)
 	md := map[string]string{"caller": "preserved"}
-	proxy, err := NewOrdersRemote(caller, rpc.WithMetadata(md))
+	proxy, err := example.NewOrdersRemote(caller, rpc.WithMetadata(md))
 	if err != nil {
 		t.Fatal(err)
 	}

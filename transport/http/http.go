@@ -211,7 +211,7 @@ func (s *Server) Start(ctx context.Context) error {
 	go func() {
 		_ = s.Serve(listener)
 	}()
-	go func() { <-ctx.Done(); _ = s.Stop(context.Background()) }()
+	context.AfterFunc(ctx, func() { _ = s.Stop(context.Background()) })
 	return nil
 }
 

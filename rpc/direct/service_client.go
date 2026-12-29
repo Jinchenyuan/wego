@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
-	"github.com/Jinchenyuan/wego/rpc/internal/balance"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/selector"
 )
 
@@ -28,30 +26,21 @@ type ServiceClient struct {
 	workers  sync.WaitGroup
 
 	mu       sync.Mutex
-	services map[string]*serviceState
-	pools    map[*Pool]struct{} // includes draining pools with outstanding calls
+	services map[string]*serviceState  // nil after Close
+	pools    map[*routing.Target]*Pool // includes draining pools with outstanding calls
 }
 
 type serviceState struct {
 	ready       chan struct{}
 	initialized bool
-	nodes       []*target
-	available   candidates
-	filtered    candidates
-	isolated    map[string]int // number of open method circuits among current targets
-	selection   balance.State
-	load        []int
+	routes      routing.State
+	pools       []*Pool // indexed by current membership, rebuilt on discovery updates
 	err         error
 	failedAt    time.Time
 }
 
-type target struct {
-	instance  discovery.Instance
-	pool      *Pool
-	active    int
-	retired   bool
-	transport circuit
-	methods   map[string]*methodState
+func (c *ServiceClient) newService() *serviceState {
+	return &serviceState{ready: make(chan struct{}), routes: routing.New(c.cfg.selector, c.cfg.outliers, c.cfg.routing != nil)}
 }
 
 func NewServiceClient(resolver discovery.Resolver, opts ...Option) (*ServiceClient, error) {
@@ -65,12 +54,10 @@ func NewServiceClient(resolver discovery.Resolver, opts ...Option) (*ServiceClie
 	if rpc.IsNil(cfg.selector) {
 		return nil, rpc.ErrInvalidClient
 	}
-	if choices, ok := cfg.selector.(balance.Choices); ok {
-		cfg.decay = choices.Decay
-	}
+	cfg.measureRTT = routing.Decay(cfg.selector) > 0
 	ctx, cancel := context.WithCancel(context.Background())
 	return &ServiceClient{resolver: resolver, cfg: cfg, ctx: ctx, cancel: cancel,
-		services: make(map[string]*serviceState), pools: make(map[*Pool]struct{})}, nil
+		services: make(map[string]*serviceState), pools: make(map[*routing.Target]*Pool)}, nil
 }
 
 // lookup starts at most one long-lived watch, independent of any one call.
@@ -88,7 +75,7 @@ func (c *ServiceClient) lookup(ctx context.Context, service string) (*serviceSta
 	}
 	state := c.services[service]
 	if state == nil {
-		state = &serviceState{ready: make(chan struct{})}
+		state = c.newService()
 		c.services[service] = state
 		c.workers.Go(func() { c.follow(service, state) })
 	}
@@ -142,46 +129,27 @@ func (c *ServiceClient) follow(name string, s *serviceState) {
 // update publishes the whole replacement before closing obsolete sockets.
 // A change of address for the same ID creates a new pool generation.
 func (c *ServiceClient) update(name string, s *serviceState, items []discovery.Instance) {
-	next := make(map[string]discovery.Instance, len(items))
-	for _, n := range items {
-		if n.Service == name && n.Validate() == nil {
-			next[n.ID] = n
-		}
-	}
+	next := routing.Membership(name, items)
 	c.mu.Lock()
 	if c.ctx.Err() != nil {
 		c.mu.Unlock()
 		return
 	}
-	nodes := make([]*target, 0, len(next))
 	var closePools []*Pool
-	for _, old := range s.nodes {
-		n := old.instance
-		if replacement, ok := next[n.ID]; ok && replacement.Address == n.Address {
-			// Weight-only updates preserve the connection pool and health history.
-			old.instance = replacement
-			nodes = append(nodes, old)
-			delete(next, n.ID)
-			continue
-		}
-		old.retired = true
-		for name, m := range old.methods {
-			if !m.retryAt.IsZero() {
-				s.recovered(name)
-			}
-		}
-		if old.active == 0 && old.pool != nil {
-			delete(c.pools, old.pool)
-			closePools = append(closePools, old.pool)
+	for _, old := range s.routes.Update(next) {
+		if pool := c.pools[old]; pool != nil {
+			delete(c.pools, old)
+			closePools = append(closePools, pool)
 		}
 	}
-	for _, n := range next {
-		nodes = append(nodes, &target{instance: n})
+	// Cache pool pointers in membership order so a call never hashes a
+	// target. The client map also owns pools draining after replacement.
+	if len(s.pools) != s.routes.Len() {
+		s.pools = make([]*Pool, s.routes.Len())
 	}
-	slices.SortFunc(nodes, func(a, b *target) int { return strings.Compare(a.instance.ID, b.instance.ID) })
-	s.nodes = nodes
-	s.invalidate()
-	s.load = nil
+	for i := range s.pools {
+		s.pools[i] = c.pools[s.routes.Target(i)]
+	}
 	s.err = nil
 	s.signal()
 	c.mu.Unlock()
@@ -191,10 +159,17 @@ func (c *ServiceClient) update(name string, s *serviceState, items []discovery.I
 }
 
 func (c *ServiceClient) usable(s *serviceState) error {
-	if c.ctx.Err() != nil {
+	if c.services == nil {
 		return ErrClosed
 	}
-	if s.err != nil && (len(s.nodes) == 0 || time.Since(s.failedAt) >= c.cfg.stale) {
+	if s.err != nil {
+		return s.checkStale(c.cfg.stale)
+	}
+	return nil
+}
+
+func (s *serviceState) checkStale(stale time.Duration) error {
+	if s.routes.Len() == 0 || time.Since(s.failedAt) >= stale {
 		return fmt.Errorf("%w: %w", discovery.ErrUnavailable, s.err)
 	}
 	return nil
@@ -212,48 +187,19 @@ func (c *ServiceClient) Instances(ctx context.Context, service string) ([]discov
 	if err := c.usable(s); err != nil {
 		return nil, err
 	}
-	out := make([]discovery.Instance, len(s.nodes))
-	for i, n := range s.nodes {
-		out[i] = n.instance
-	}
-	return out, nil
+	return s.routes.Instances(), nil
 }
 
-func (c *ServiceClient) release(s *serviceState, n reservation, health nodeHealth) []RoutingEvent {
-	var events []RoutingEvent
+func (c *ServiceClient) release(s *serviceState, n reservation, health routing.Outcome) []routing.Event {
 	c.mu.Lock()
-	n.active--
-	if n.method != nil {
-		n.method.active--
-		if c.cfg.decay > 0 {
-			n.observe(c.cfg.decay, health)
-		}
-	}
-	report := c.cfg.routing != nil && !n.retired
-	if d := c.cfg.outliers; d != nil {
-		events = n.complete(s, d, health, report)
-	} else if health == nodeFailed {
-		if report && !time.Now().Before(n.transport.retryAt) {
-			events = append(events, RoutingEvent{Kind: RouteIsolated, Service: n.instance.Service, InstanceID: n.instance.ID, Scope: "transport", Reason: "transport_error"})
-		}
-		s.available = candidates{}
-		n.transport.cooldown = min(3*time.Second, max(100*time.Millisecond, 2*n.transport.cooldown))
-		n.transport.retryAt = time.Now().Add(n.transport.cooldown)
-	} else if health == nodeReached && !n.transport.retryAt.IsZero() {
-		s.available = candidates{}
-		n.transport.cooldown = 0
-		n.transport.retryAt = time.Time{}
-		if report {
-			events = n.transitions(events, "", false, &n.transport, health, "")
-		}
-	}
-	retire := n.retired && n.active == 0
+	events := s.routes.Release(&n.Reservation, health)
+	retire := n.Drained()
 	c.mu.Unlock()
 	if retire {
 		// Keep the pool visible to concurrent Close until its workers exit.
 		n.pool.Close()
 		c.mu.Lock()
-		delete(c.pools, n.pool)
+		delete(c.pools, n.Target)
 		c.mu.Unlock()
 	}
 	return events
@@ -283,13 +229,13 @@ func (c *ServiceClient) Call(ctx context.Context, service, method string, req, r
 	if err != nil {
 		return err
 	}
-	var health nodeHealth
+	var health routing.Outcome
 	defer func() {
 		for _, e := range c.release(s, n, health) {
 			c.cfg.routing.emit(ctx, e)
 		}
 	}()
-	health, err = n.pool.call(ctx, service, method, req, rsp, o, until, &n.rtt)
+	health, err = n.pool.call(ctx, service, method, req, rsp, o, until, &n.RTT)
 	return err
 }
 
@@ -299,10 +245,10 @@ func (c *ServiceClient) Close() error {
 		c.mu.Lock()
 		c.cancel()
 		pools := make([]*Pool, 0, len(c.pools))
-		for p := range c.pools {
+		for _, p := range c.pools {
 			pools = append(pools, p)
 		}
-		clear(c.services)
+		c.services = nil
 		clear(c.pools)
 		c.mu.Unlock()
 		for _, p := range pools {

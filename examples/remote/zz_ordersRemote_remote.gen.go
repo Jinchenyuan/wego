@@ -3,7 +3,6 @@ package remoteexample
 
 import (
 	_wegoContext "context"
-	_wegoRemote "github.com/Jinchenyuan/wego/remote"
 	_wegoRPC "github.com/Jinchenyuan/wego/rpc"
 	_wegoCodec "github.com/Jinchenyuan/wego/rpc/codec"
 )
@@ -91,7 +90,7 @@ type _OrdersRemoteProxy struct {
 var _ OrdersRemote = (*_OrdersRemoteProxy)(nil)
 
 // NewOrdersRemote binds OrdersRemote to the provider's shared Wego RPC client.
-func NewOrdersRemote(provider _wegoRemote.ClientProvider, opts ..._wegoRPC.CallOption) (OrdersRemote, error) {
+func NewOrdersRemote(provider _wegoRPC.ClientProvider, opts ..._wegoRPC.CallOption) (OrdersRemote, error) {
 	if _wegoRPC.IsNil(provider) {
 		return nil, _wegoRPC.ErrInvalidClient
 	}

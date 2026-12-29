@@ -20,6 +20,9 @@ import (
 func TestStoreLifecycleIntegration(t *testing.T) {
 	store := newIntegrationStore(t)
 	ctx := context.Background()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("repeat migration: %v", err)
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	item, err := store.Create(ctx, CreateParams{Key: "order-1", UserID: "user-1", Channel: "email", Payload: `{}`, ScheduleAt: now})
 	if err != nil {

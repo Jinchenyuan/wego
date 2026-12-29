@@ -27,3 +27,9 @@ func GetGlobalLogger() *logger.Logger {
 	}
 	return v.(*logger.Logger)
 }
+
+func initLogger(opts options) {
+	l := logger.GetLogger(opts.profile.Name)
+	l.SetLevel(opts.LogLevel)
+	SetGlobalLogger(l)
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jinchenyuan/wego/internal/rpctest/echo"
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"github.com/Jinchenyuan/wego/rpc/direct"
@@ -17,37 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-type echoService struct{}
-
-func (echoService) Ping(context.Context) error { return nil }
-func (echoService) Join(ctx context.Context, left, right string) (string, error) {
-	if left == "private" {
-		return "partial", errors.New("private details")
-	}
-	if left == "metadata" {
-		return rpc.Metadata(ctx)["tenant"], nil
-	}
-	return left + right, nil
-}
-func (echoService) Message(_ context.Context, m *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
-	if m.Value == "error" {
-		return nil, fmt.Errorf("private details: %w", rpc.NewError("invalid", "invalid input"))
-	}
-	return m, nil
-}
-func (echoService) Bytes(_ context.Context, data []byte) ([]byte, error) {
-	switch string(data) {
-	case "private":
-		return nil, errors.New("private details")
-	case "oversize":
-		return nil, rpc.NewError("bad", strings.Repeat("x", 9000))
-	case "panic":
-		panic("private details")
-	case "error":
-		return nil, rpc.NewError("internal", "explicit public message")
-	}
-	return data, nil
-}
+type echoService = echo.Service
 
 func ExampleNewEchoRPC() {
 	ctx := context.Background()

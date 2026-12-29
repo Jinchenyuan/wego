@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/selector"
 )
 
@@ -34,18 +35,18 @@ func TestSelectorReservation(t *testing.T) {
 		t.Helper()
 		n, err := c.pick(t.Context(), "m", s)
 		must(t, err)
-		if n.instance.ID != id {
-			t.Fatalf("got %s, want %s", n.instance.ID, id)
+		if n.Instance().ID != id {
+			t.Fatalf("got %s, want %s", n.Instance().ID, id)
 		}
 		return n
 	}
 	first, second, third := pick("a"), pick("b"), pick("c")
-	c.release(s, second, nodeReached)
-	c.release(s, pick("b"), nodeReached)
-	c.release(s, pick("b"), nodeReached)
-	c.release(s, first, nodeReached)
-	c.release(s, third, nodeReached)
-	c.release(s, pick("c"), nodeReached)
+	c.release(s, second, routing.Reached)
+	c.release(s, pick("b"), routing.Reached)
+	c.release(s, pick("b"), routing.Reached)
+	c.release(s, first, routing.Reached)
+	c.release(s, third, routing.Reached)
+	c.release(s, pick("c"), routing.Reached)
 }
 
 func TestSelectorCooldown(t *testing.T) {
@@ -64,7 +65,7 @@ func TestSelectorCooldown(t *testing.T) {
 			if candidates != want {
 				t.Fatal(candidates, want)
 			}
-			c.release(s, n, nodeFailed)
+			c.release(s, n, routing.Failed)
 		}
 		if _, err := c.pick(t.Context(), "m", s); err != discovery.ErrUnavailable {
 			t.Fatal(err)
@@ -75,7 +76,7 @@ func TestSelectorCooldown(t *testing.T) {
 		if candidates != "abc" {
 			t.Fatal(candidates)
 		}
-		c.release(s, n, nodeReached)
+		c.release(s, n, routing.Reached)
 	})
 }
 
@@ -125,13 +126,13 @@ func TestSelectorCustom(t *testing.T) {
 	}
 	n, err := c.pick(ctx, "sort", s)
 	must(t, err)
-	if n.instance.ID != "c" {
-		t.Fatal(n.instance)
+	if n.Instance().ID != "c" {
+		t.Fatal(n.Instance())
 	}
 	m, err := c.pick(ctx, "inspect", s)
 	must(t, err)
-	c.release(s, m, nodeReached)
-	c.release(s, n, nodeReached)
+	c.release(s, m, routing.Reached)
+	c.release(s, n, routing.Reached)
 }
 
 func TestSelectorRetiredDuringSelection(t *testing.T) {
@@ -183,21 +184,72 @@ func TestSelectorCancellation(t *testing.T) {
 	}
 }
 
+func TestSelectorReentrantClose(t *testing.T) {
+	var c *ServiceClient
+	c, _ = selectorClient(t, selector.Func(func(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
+		if _, err := c.HealthSnapshot(ctx, "svc", "m"); err != nil {
+			return discovery.Instance{}, err
+		}
+		return nodes[0], c.Close()
+	}))
+	done := make(chan error, 1)
+	go func() { done <- c.Call(t.Context(), "svc", "m", 0, new(int)) }()
+	if err := waitFor(t, done); err != ErrClosed {
+		t.Fatalf("selection completed after client close: %v", err)
+	}
+	if len(c.pools) != 0 {
+		t.Fatal("selection opened a pool after close")
+	}
+}
+
 func TestSelectorWeightChangeReusesPool(t *testing.T) {
 	c, s := selectorClient(t, selector.WeightedRoundRobin())
 	n, err := c.pick(t.Context(), "m", s)
 	must(t, err)
-	c.release(s, n, nodeReached)
+	c.release(s, n, routing.Reached)
 	ns, err := c.Instances(t.Context(), "svc")
 	must(t, err)
 	ns[0].Weight = 7
 	c.update("svc", s, ns)
 	next, err := c.pick(t.Context(), "m", s)
 	must(t, err)
-	if n.pool != next.pool || next.instance.Weight != 7 {
+	if n.pool != next.pool || next.Instance().Weight != 7 {
 		t.Fatal("pool lost after weight update")
 	}
-	c.release(s, next, nodeReached)
+	c.release(s, next, routing.Reached)
+}
+
+func TestSelectorPoolFollowsGeneration(t *testing.T) {
+	c, s := selectorClient(t, selector.ByID())
+	pick := func(id string) reservation {
+		t.Helper()
+		r, err := c.pick(selector.WithTarget(t.Context(), id), "m", s)
+		must(t, err)
+		return r
+	}
+	a, b := pick("a"), pick("b")
+	// Remove the first ID. The old pool must drain while b moves to slot 0.
+	nodes, err := c.Instances(t.Context(), "svc")
+	must(t, err)
+	c.update("svc", s, nodes[1:])
+	moved := pick("b")
+	if moved.pool != b.pool || moved.Target != b.Target {
+		t.Fatal("membership reordering lost the surviving pool")
+	}
+	c.release(s, moved, routing.Reached)
+	c.update("svc", s, nodes)
+	fresh := pick("a")
+	if fresh.pool == a.pool || fresh.pool == b.pool {
+		t.Fatal("new generation reused a previous pool")
+	}
+	c.release(s, a, routing.Failed)
+	c.release(s, b, routing.Reached)
+	c.release(s, fresh, routing.Reached)
+	again := pick("a")
+	if again.pool != fresh.pool || len(c.pools) != 2 {
+		t.Fatal("late feedback changed current pool ownership")
+	}
+	c.release(s, again, routing.Reached)
 }
 
 // BenchmarkSelector measures selection and release with a warm snapshot.
@@ -228,18 +280,20 @@ func benchmarkSelectors(b *testing.B, opts ...Option) {
 			must(b, err)
 			defer c.Close()
 			ctx := selector.WithTarget(selector.WithHashKey(b.Context(), "room-42"), "c")
-			var s serviceState
+			s := c.newService()
+			var items []discovery.Instance
 			for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
-				s.nodes = append(s.nodes, &target{instance: discovery.Instance{ID: id, Service: "svc", Address: "localhost:1234"}})
+				items = append(items, discovery.Instance{ID: id, Service: "svc", Address: "localhost:1234"})
 			}
+			c.update("svc", s, items)
 			b.ReportAllocs()
 			for b.Loop() {
-				n, err := c.pick(ctx, "m", &s)
+				n, err := c.pick(ctx, "m", s)
 				if err != nil {
 					b.Fatal(err)
 				}
-				n.rtt = time.Millisecond
-				c.release(&s, n, nodeReached)
+				n.RTT = time.Millisecond
+				c.release(s, n, routing.Reached)
 			}
 		})
 	}

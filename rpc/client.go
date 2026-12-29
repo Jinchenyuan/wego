@@ -15,6 +15,12 @@ type Client interface {
 	Call(ctx context.Context, service, method string, req, rsp any, opts ...CallOption) error
 }
 
+// ClientProvider supplies a shared client to generated Mesa proxies.
+// The provider owns the client's lifetime.
+type ClientProvider interface {
+	RPCClient() (Client, error)
+}
+
 type CallOptions struct {
 	// Timeout further limits the context deadline. Zero uses the runtime default.
 	Timeout  time.Duration

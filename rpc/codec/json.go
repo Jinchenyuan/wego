@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/Jinchenyuan/wego/internal/fastjson"
+	"github.com/Jinchenyuan/wego/rpc/internal/fastjson"
 )
 
 // These aliases keep generated JSON methods independent of the transport.

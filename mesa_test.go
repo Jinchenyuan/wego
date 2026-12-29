@@ -11,14 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jinchenyuan/wego/pubsub"
-	"github.com/Jinchenyuan/wego/reminder"
 	"github.com/Jinchenyuan/wego/rpc/direct"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/transport"
 	httptransport "github.com/Jinchenyuan/wego/transport/http"
-	redis "github.com/redis/go-redis/v9"
-	"github.com/uptrace/bun"
 )
 
 type lifecycleServer struct {
@@ -133,178 +129,12 @@ func TestGetComponentAs(t *testing.T) {
 	}
 }
 
-func TestRegisterDefaultComponentsAddsPubSubWhenEnabled(t *testing.T) {
-	mesa := &Mesa{
-		Redis:          redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"}),
-		componentIndex: make(map[string]Component),
-		opts: options{
-			components: ComponentsConfig{
-				PubSub: PubSubComponentConfig{
-					Enabled: true,
-					Name:    "custom-pubsub",
-				},
-			},
-		},
-	}
-	t.Cleanup(func() {
-		_ = mesa.Redis.Close()
-	})
-
-	if err := mesa.registerDefaultComponents(); err != nil {
-		t.Fatalf("expected registerDefaultComponents to succeed, got %v", err)
-	}
-
-	svc, ok := GetComponentAs[*pubsub.Service](mesa, "custom-pubsub")
-	if !ok {
-		t.Fatalf("expected pubsub component to be registered")
-	}
-	if svc == nil {
-		t.Fatalf("expected pubsub service to be non-nil")
-	}
-}
-
-func TestRegisterDefaultComponentsAddsReminderWhenEnabled(t *testing.T) {
-	mesa := &Mesa{
-		DB:             &bun.DB{},
-		componentIndex: make(map[string]Component),
-		opts: options{
-			components: ComponentsConfig{
-				Reminder: ReminderComponentConfig{
-					Enabled:      true,
-					Notifier:     reminder.NotifierFunc(func(context.Context, *reminder.Reminder) error { return nil }),
-					Name:         "custom-reminder",
-					PollInterval: 2 * time.Second,
-				},
-			},
-		},
-	}
-
-	if err := mesa.registerDefaultComponents(); err != nil {
-		t.Fatalf("expected registerDefaultComponents to succeed, got %v", err)
-	}
-
-	svc, ok := GetComponentAs[*reminder.Service](mesa, "custom-reminder")
-	if !ok || svc == nil {
-		t.Fatalf("expected reminder component to be registered")
-	}
-}
-
-func TestRegisterDefaultComponentsRequiresRedisForPubSub(t *testing.T) {
-	mesa := &Mesa{
-		componentIndex: make(map[string]Component),
-		opts: options{
-			components: ComponentsConfig{
-				PubSub: PubSubComponentConfig{Enabled: true},
-			},
-		},
-	}
-
-	err := mesa.registerDefaultComponents()
-	if !errors.Is(err, pubsub.ErrRedisNotConfigured) {
-		t.Fatalf("expected ErrRedisNotConfigured, got %v", err)
-	}
-}
-
-func TestRegisterDefaultComponentsRequiresReminderNotifier(t *testing.T) {
-	mesa := &Mesa{
-		DB:             &bun.DB{},
-		componentIndex: make(map[string]Component),
-		opts: options{
-			components: ComponentsConfig{
-				Reminder: ReminderComponentConfig{Enabled: true},
-			},
-		},
-	}
-
-	err := mesa.registerDefaultComponents()
-	if !errors.Is(err, ErrReminderNotifierNotConfigured) {
-		t.Fatalf("expected ErrReminderNotifierNotConfigured, got %v", err)
-	}
-}
-
-func TestRegisterDefaultComponentsRequiresReminderDB(t *testing.T) {
-	mesa := &Mesa{
-		componentIndex: make(map[string]Component),
-		opts: options{
-			components: ComponentsConfig{
-				Reminder: ReminderComponentConfig{
-					Enabled:  true,
-					Notifier: reminder.NotifierFunc(func(context.Context, *reminder.Reminder) error { return nil }),
-				},
-			},
-		},
-	}
-
-	err := mesa.registerDefaultComponents()
-	if !errors.Is(err, ErrReminderDBNotConfigured) {
-		t.Fatalf("expected ErrReminderDBNotConfigured, got %v", err)
-	}
-}
-
-func TestWithComponentsEnablesPubSub(t *testing.T) {
-	var opts options
-	approx := false
-	dlqEnabled := false
-	WithComponents(ComponentsConfig{
-		PubSub: PubSubComponentConfig{
-			Enabled:            true,
-			Name:               "custom-pubsub",
-			StreamPrefix:       "test:pubsub",
-			StreamApproxMaxLen: &approx,
-			DeadLetterEnabled:  &dlqEnabled,
-		},
-		Reminder: ReminderComponentConfig{
-			Enabled:      true,
-			Notifier:     reminder.NotifierFunc(func(context.Context, *reminder.Reminder) error { return nil }),
-			Name:         "custom-reminder",
-			PollInterval: time.Second,
-		},
-	})(&opts)
-
-	if !opts.components.PubSub.Enabled {
-		t.Fatalf("expected pubsub to be enabled")
-	}
-	if opts.components.PubSub.Name != "custom-pubsub" {
-		t.Fatalf("expected custom pubsub name, got %q", opts.components.PubSub.Name)
-	}
-	if !opts.components.Reminder.Enabled {
-		t.Fatalf("expected reminder to be enabled")
-	}
-	if opts.components.Reminder.Name != "custom-reminder" {
-		t.Fatalf("expected custom reminder name, got %q", opts.components.Reminder.Name)
-	}
-}
-
-func TestDefaultComponentRegistrarsIncludeBuiltins(t *testing.T) {
-	if len(defaultComponentRegistrars) < 2 {
-		t.Fatalf("expected built-in default component registrars to be present")
-	}
-
-	foundPubSub := false
-	foundReminder := false
-	for _, registrar := range defaultComponentRegistrars {
-		switch registrar.name {
-		case "pubsub":
-			foundPubSub = true
-		case "reminder":
-			foundReminder = true
-		}
-	}
-
-	if !foundPubSub {
-		t.Fatalf("expected pubsub registrar to be present")
-	}
-	if !foundReminder {
-		t.Fatalf("expected reminder registrar to be present")
-	}
-}
-
 func TestNewWithoutInfrastructure(t *testing.T) {
 	m, err := New()
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if m.DB != nil || m.Redis != nil || m.etcdCtl != nil {
+	if len(m.handles) != 0 || len(m.Components()) != 0 || m.etcdCtl != nil {
 		t.Fatal("expected no infrastructure clients")
 	}
 	if got := m.State(); got != StateNew {
@@ -385,11 +215,14 @@ func TestShutdownHonorsDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	m.state = StateRunning
+	done := runMesa(t, m)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	if err := m.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Shutdown error = %v", err)
+	}
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run error = %v", err)
 	}
 }
 
@@ -399,7 +232,7 @@ func TestConcurrentShutdownIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	m.state = StateRunning
+	done := runMesa(t, m)
 	errs := make(chan error, 2)
 	go func() { errs <- m.Shutdown(context.Background()) }()
 	go func() { errs <- m.Shutdown(context.Background()) }()
@@ -407,6 +240,9 @@ func TestConcurrentShutdownIsIdempotent(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatalf("Shutdown: %v", err)
 		}
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
 	}
 	if got := srv.stopped.Load(); got != 1 {
 		t.Fatalf("Stop calls = %d", got)

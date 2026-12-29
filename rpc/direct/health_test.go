@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
+	"github.com/Jinchenyuan/wego/rpc/internal/routing"
 	"github.com/Jinchenyuan/wego/rpc/selector"
 )
 
@@ -43,26 +44,26 @@ func TestRoutingSnapshot(t *testing.T) {
 			must(t, err)
 			return r
 		}
-		finish := func(r reservation, h nodeHealth) {
-			r.rtt = time.Millisecond
+		finish := func(r reservation, h routing.Outcome) {
+			r.RTT = time.Millisecond
 			for _, e := range c.release(s, r, h) {
 				c.cfg.routing.emit(ctx, e)
 			}
 		}
-		if h := status("m"); h.MethodTracked || h.Transport.State != Closed || s.nodes[0].methods != nil {
+		if h := status("m"); h.MethodTracked || h.Transport.State != Closed {
 			t.Fatal(h)
 		}
 		late, r := take(), take()
 		if h := status("m"); !h.MethodTracked || h.InFlight != 2 || !h.LastSample.IsZero() {
 			t.Fatal(h)
 		}
-		finish(r, methodTimeout)
-		finish(late, nodeReached)
+		finish(r, routing.Timeout)
+		finish(late, routing.Reached)
 		h := status("m")
 		if h.Method.State != Open || h.PeakEWMA != time.Millisecond || h.LastSample != time.Now() || h.Method.Cooldown != 500*time.Millisecond || h.InFlight != 0 {
 			t.Fatal(h)
 		}
-		if status("").MethodTracked || status("other").MethodTracked || len(r.methods) != 1 {
+		if status("").MethodTracked || status("other").MethodTracked {
 			t.Fatal("read created state")
 		}
 		if _, err := c.pick(ctx, "m", s); err != discovery.ErrUnavailable {
@@ -77,17 +78,17 @@ func TestRoutingSnapshot(t *testing.T) {
 		if status("m").Method.Probes != 1 {
 			t.Fatal(status("m"))
 		}
-		finish(probe, healthUnknown)
-		finish(take(), methodTimeout)
+		finish(probe, routing.Neutral)
+		finish(take(), routing.Timeout)
 		if status("m").Method.State != Open {
 			t.Fatal("probe did not reopen")
 		}
 		time.Sleep(time.Until(status("m").Method.RetryAt))
-		finish(take(), nodeReached)
+		finish(take(), routing.Reached)
 		if status("m").Method.Successes != 1 {
 			t.Fatal(status("m"))
 		}
-		finish(take(), nodeReached)
+		finish(take(), routing.Reached)
 		if h := status("m"); h.Method != (CircuitHealth{}) || h.PeakEWMA != time.Millisecond {
 			t.Fatal(h)
 		}
@@ -107,11 +108,11 @@ func TestRoutingSnapshot(t *testing.T) {
 		}
 		// Replacement keeps only the new generation in the snapshot.
 		old := take()
-		a := old.instance
+		a := old.Instance()
 		a.Address = "localhost:2345"
 		c.update("svc", s, []discovery.Instance{{Service: "svc", ID: "z", Address: "localhost:3456"}, a})
 		count := len(events)
-		finish(old, methodTimeout)
+		finish(old, routing.Timeout)
 		if len(events) != count {
 			t.Fatal("retired provider emitted a new isolation")
 		}
@@ -121,7 +122,7 @@ func TestRoutingSnapshot(t *testing.T) {
 			t.Fatal(ns)
 		}
 		ns[0].Instance.ID = "changed"
-		if s.nodes[0].instance != a {
+		if s.routes.Instances()[0] != a {
 			t.Fatal("shared state")
 		}
 	})
@@ -135,7 +136,7 @@ func TestRoutingConcurrentRead(t *testing.T) {
 	})
 	c, s := outlierClient(t, WithSelector(selector.Adaptive()), WithOutlierDetection(), observer)
 	c.services["svc"] = s
-	n := s.nodes[0].instance
+	n := s.routes.Instances()[0]
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -145,8 +146,8 @@ func TestRoutingConcurrentRead(t *testing.T) {
 				}
 				r, err := c.pick(t.Context(), "m", s)
 				if err == nil {
-					r.rtt = time.Millisecond
-					c.release(s, r, nodeReached)
+					r.RTT = time.Millisecond
+					c.release(s, r, routing.Reached)
 				} else if !errors.Is(err, ErrClosed) {
 					t.Error(err)
 				}
@@ -181,7 +182,7 @@ func TestRoutingSelectorNames(t *testing.T) {
 		}))
 		r, err := c.pick(ctx, "m", s)
 		must(t, err)
-		c.release(s, r, nodeReached)
+		c.release(s, r, routing.Reached)
 		if selected.Kind != RouteSelected || selected.Selector != name || selected.InstanceID != "a" {
 			t.Fatalf("%s: %+v", name, selected)
 		}

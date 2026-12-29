@@ -3,7 +3,7 @@ package remoteexample
 import (
 	"context"
 
-	"github.com/Jinchenyuan/wego/remote"
+	"github.com/Jinchenyuan/wego/rpc"
 )
 
 //go:generate go run ../../cmd/wego-gen -type OrdersRemote -service orders
@@ -26,14 +26,14 @@ type OrdersService struct{}
 
 func (OrdersService) Get(_ context.Context, id string) (Order, error) {
 	if id == "" {
-		return Order{}, remote.NewError("invalid_argument", "order id is required")
+		return Order{}, rpc.NewError("invalid_argument", "order id is required")
 	}
 	return Order{ID: id, Status: "accepted"}, nil
 }
 
 func (OrdersService) Cancel(_ context.Context, id string) error {
 	if id == "" {
-		return remote.NewError("invalid_argument", "order id is required")
+		return rpc.NewError("invalid_argument", "order id is required")
 	}
 	return nil
 }

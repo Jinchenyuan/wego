@@ -128,11 +128,15 @@ func (b *Builtin) Select(ctx context.Context, nodes []discovery.Instance) (disco
 // context but no per-node load or mutable policy state.
 type Route struct {
 	Name string
-	Pick func(context.Context, []discovery.Instance) (discovery.Instance, error)
+	Pick func(context.Context, []discovery.Instance) (int, error)
 }
 
 func (f Route) Select(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
-	return f.Pick(ctx, nodes)
+	i, err := f.Pick(ctx, nodes)
+	if err != nil {
+		return discovery.Instance{}, err
+	}
+	return nodes[i], nil
 }
 
 // Info is local to a single selection. It is never transmitted on the wire.

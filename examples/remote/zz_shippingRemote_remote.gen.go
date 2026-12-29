@@ -3,10 +3,9 @@ package remoteexample
 
 import (
 	_wegoContext "context"
-	_wegoRemote "github.com/Jinchenyuan/wego/remote"
 	_wegoRPC "github.com/Jinchenyuan/wego/rpc"
 	_wegoCodec "github.com/Jinchenyuan/wego/rpc/codec"
-	_wego4 "google.golang.org/protobuf/types/known/wrapperspb"
+	_wego3 "google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // RegisterShippingRemote installs every method of ShippingRemote as one Wego RPC contract.
@@ -16,7 +15,7 @@ func RegisterShippingRemote(registrar _wegoRPC.Registrar, impl ShippingRemote) e
 	}
 	return registrar.RegisterRPC("shipping",
 		_wegoRPC.NewMethod("ShippingRemoteHandler.Track", _wegoCodec.Protobuf,
-			func(ctx _wegoContext.Context, req *_wego4.StringValue) (*_wego4.StringValue, error) {
+			func(ctx _wegoContext.Context, req *_wego3.StringValue) (*_wego3.StringValue, error) {
 				result, err := impl.Track(ctx, req)
 				if err != nil {
 					return nil, _wegoRPC.FromError(err)
@@ -35,14 +34,14 @@ func RegisterShippingRemote(registrar _wegoRPC.Registrar, impl ShippingRemote) e
 }
 
 type _ShippingRemoteProxy struct {
-	callTrack func(_wegoContext.Context, any) (*_wego4.StringValue, error)
+	callTrack func(_wegoContext.Context, any) (*_wego3.StringValue, error)
 	callLabel _wegoRPC.UnaryCall
 }
 
 var _ ShippingRemote = (*_ShippingRemoteProxy)(nil)
 
 // NewShippingRemote binds ShippingRemote to the provider's shared Wego RPC client.
-func NewShippingRemote(provider _wegoRemote.ClientProvider, opts ..._wegoRPC.CallOption) (ShippingRemote, error) {
+func NewShippingRemote(provider _wegoRPC.ClientProvider, opts ..._wegoRPC.CallOption) (ShippingRemote, error) {
 	if _wegoRPC.IsNil(provider) {
 		return nil, _wegoRPC.ErrInvalidClient
 	}
@@ -54,12 +53,12 @@ func NewShippingRemote(provider _wegoRemote.ClientProvider, opts ..._wegoRPC.Cal
 		return nil, _wegoRPC.ErrInvalidClient
 	}
 	return &_ShippingRemoteProxy{
-		callTrack: _wegoRPC.BindProtobuf[_wego4.StringValue](client, "shipping", "ShippingRemoteHandler.Track", opts...),
+		callTrack: _wegoRPC.BindProtobuf[_wego3.StringValue](client, "shipping", "ShippingRemoteHandler.Track", opts...),
 		callLabel: _wegoRPC.Bind(client, "shipping", "ShippingRemoteHandler.Label", _wegoCodec.Raw, opts...),
 	}, nil
 }
 
-func (p *_ShippingRemoteProxy) Track(ctx _wegoContext.Context, arg0 *_wego4.StringValue) (*_wego4.StringValue, error) {
+func (p *_ShippingRemoteProxy) Track(ctx _wegoContext.Context, arg0 *_wego3.StringValue) (*_wego3.StringValue, error) {
 	return p.callTrack(ctx, arg0)
 }
 

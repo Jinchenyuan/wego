@@ -51,6 +51,7 @@ Thumbs.db
 
 # postgres
 pgdata
+/deploy/postgres/initdb/
 
 # etcd
 etcd-data

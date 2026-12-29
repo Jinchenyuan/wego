@@ -1,4 +1,4 @@
-package remoteexample
+package remoteexample_test
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego"
+	example "github.com/Jinchenyuan/wego/examples/remote"
+	"github.com/Jinchenyuan/wego/internal/rpctest"
 	"github.com/Jinchenyuan/wego/rpc"
 	"github.com/Jinchenyuan/wego/rpc/codec"
 	"github.com/Jinchenyuan/wego/rpc/direct"
@@ -22,48 +24,27 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func rpcMesa(t testing.TB, opts ...wego.Options) *wego.Mesa {
-	t.Helper()
-	m, err := wego.New(opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := m.Shutdown(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
-	return m
-}
-
-type shippingService struct{}
-
-func (shippingService) Track(_ context.Context, id *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
-	return wrapperspb.String("tracking-" + id.Value), nil
-}
-func (shippingService) Label(_ context.Context, data []byte) ([]byte, error) { return data, nil }
-
 func TestMesaUnifiedNative(t *testing.T) {
 	var reg discovery.Memory
 	options := []wego.Options{wego.WithWegoRPCRegistry(&reg)}
-	provider := rpcMesa(t, append(options, wego.WithServiceScheme(wego.ServiceScheme{InstanceID: "orders-one"}))...)
-	caller := rpcMesa(t, append(options, wego.WithWegoRPCOptions(direct.WithSelector(selector.ByID())))...)
-	if err := RegisterOrdersRemote(provider, OrdersService{}); err != nil {
+	provider := rpctest.NewMesa(t, append(options, wego.WithServiceScheme(wego.ServiceScheme{InstanceID: "orders-one"}))...)
+	caller := rpctest.NewMesa(t, append(options, wego.WithWegoRPCOptions(direct.WithSelector(selector.ByID())))...)
+	if err := example.RegisterOrdersRemote(provider, example.OrdersService{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterOrdersRemote(provider, OrdersService{}); !errors.Is(err, rpc.ErrRegistration) {
+	if err := example.RegisterOrdersRemote(provider, example.OrdersService{}); !errors.Is(err, rpc.ErrRegistration) {
 		t.Fatal(err)
 	}
-	proxy, err := NewOrdersRemote(caller)
+	proxy, err := example.NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
-	startMesa(t, caller)
+	rpctest.StartMesa(t, provider)
+	rpctest.StartMesa(t, caller)
 	if caller.GetServerByType(transport.WEGO_RPC).(interface{ Addr() net.Addr }).Addr() != nil {
 		t.Fatal("caller opened a listener")
 	}
-	if err := RegisterOrdersRemote(provider, OrdersService{}); !errors.Is(err, wego.ErrRuntimeStarted) {
+	if err := example.RegisterOrdersRemote(provider, example.OrdersService{}); !errors.Is(err, wego.ErrRuntimeStarted) {
 		t.Fatal(err)
 	}
 	if _, err := proxy.Get(t.Context(), "x"); !errors.Is(err, selector.ErrMissingTarget) {
@@ -82,7 +63,7 @@ func TestMesaUnifiedNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	standalone, err := NewOrdersRemoteRPC(c)
+	standalone, err := example.NewOrdersRemoteRPC(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +83,7 @@ func TestMesaUnifiedNative(t *testing.T) {
 	if _, err := proxy.Get(ctx, "later"); !errors.Is(err, direct.ErrClosed) {
 		t.Fatal(err)
 	}
-	if _, err := NewOrdersRemote(caller); !errors.Is(err, direct.ErrClosed) {
+	if _, err := example.NewOrdersRemote(caller); !errors.Is(err, direct.ErrClosed) {
 		t.Fatal(err)
 	}
 }
@@ -110,28 +91,28 @@ func TestMesaUnifiedNative(t *testing.T) {
 func TestMesaMultipleServices(t *testing.T) {
 	var reg discovery.Memory
 	opt := wego.WithWegoRPCRegistry(&reg)
-	exerciseServices(t, rpcMesa(t, opt), rpcMesa(t, opt))
+	exerciseServices(t, rpctest.NewMesa(t, opt), rpctest.NewMesa(t, opt))
 }
 
 func exerciseServices(t *testing.T, provider, caller *wego.Mesa) {
 	t.Helper()
 	ctx := t.Context()
-	if err := RegisterOrdersRemote(provider, OrdersService{}); err != nil {
+	if err := example.RegisterOrdersRemote(provider, example.OrdersService{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterShippingRemote(provider, shippingService{}); err != nil {
+	if err := example.RegisterShippingRemote(provider, rpctest.ShippingService{}); err != nil {
 		t.Fatal(err)
 	}
-	orders, err := NewOrdersRemote(caller)
+	orders, err := example.NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shipping, err := NewShippingRemote(caller)
+	shipping, err := example.NewShippingRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
-	startMesa(t, caller)
+	rpctest.StartMesa(t, provider)
+	rpctest.StartMesa(t, caller)
 	if ready := provider.Readiness(ctx); !ready.OK || !ready.Checks["rpc"].OK {
 		t.Fatal(ready)
 	}
@@ -173,21 +154,21 @@ func TestEtcdMesaMultipleServices(t *testing.T) {
 		t.Skip("set WEGO_TEST_ETCD to an isolated host:port")
 	}
 	etcd := wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{endpoint}})
-	provider := rpcMesa(t, etcd)
-	caller := rpcMesa(t, etcd)
+	provider := rpctest.NewMesa(t, etcd)
+	caller := rpctest.NewMesa(t, etcd)
 	exerciseServices(t, provider, caller)
 }
 
 func TestMesaNativeGracefulStop(t *testing.T) {
 	var r discovery.Memory
 	opts := []wego.Options{wego.WithWegoRPCRegistry(&r)}
-	provider, caller := rpcMesa(t, opts...), rpcMesa(t, opts...)
+	provider, caller := rpctest.NewMesa(t, opts...), rpctest.NewMesa(t, opts...)
 	entered, resume := make(chan struct{}), make(chan struct{})
-	if err := RegisterOrdersRemote(provider, slowOrders{entered: entered, resume: resume}); err != nil {
+	if err := example.RegisterOrdersRemote(provider, slowOrders{entered: entered, resume: resume}); err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
-	p, err := NewOrdersRemote(caller)
+	rpctest.StartMesa(t, provider)
+	p, err := example.NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,17 +204,17 @@ func TestMesaNativeGracefulStop(t *testing.T) {
 }
 
 type slowOrders struct {
-	OrdersService
+	example.OrdersService
 	entered, resume chan struct{}
 }
 
-func (s slowOrders) Get(ctx context.Context, id string) (Order, error) {
+func (s slowOrders) Get(ctx context.Context, id string) (example.Order, error) {
 	close(s.entered)
 	select {
 	case <-ctx.Done():
-		return Order{}, ctx.Err()
+		return example.Order{}, ctx.Err()
 	case <-s.resume:
-		return Order{ID: id}, nil
+		return example.Order{ID: id}, nil
 	}
 }
 
@@ -243,17 +224,17 @@ func TestEtcdMesaDefaultTransport(t *testing.T) {
 		t.Skip("set WEGO_TEST_ETCD to an isolated host:port")
 	}
 	etcd := wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{endpoint}})
-	provider := rpcMesa(t, etcd)
-	caller := rpcMesa(t, etcd)
-	if err := RegisterShippingRemote(provider, shippingService{}); err != nil {
+	provider := rpctest.NewMesa(t, etcd)
+	caller := rpctest.NewMesa(t, etcd)
+	if err := example.RegisterShippingRemote(provider, rpctest.ShippingService{}); err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := NewShippingRemote(caller)
+	proxy, err := example.NewShippingRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
-	startMesa(t, caller)
+	rpctest.StartMesa(t, provider)
+	rpctest.StartMesa(t, caller)
 	if status := provider.Readiness(t.Context()); !status.OK || !status.Checks["rpc"].OK {
 		t.Fatal(status)
 	}
@@ -277,14 +258,14 @@ func TestMesaMethodIsolation(t *testing.T) {
 		}
 		return ctx, nil, nil
 	}
-	provider := rpcMesa(t, registry, wego.WithWegoRPCOptions(direct.WithServerInterceptor(timeout)))
-	if err := RegisterOrdersRemote(provider, OrdersService{}); err != nil {
+	provider := rpctest.NewMesa(t, registry, wego.WithWegoRPCOptions(direct.WithServerInterceptor(timeout)))
+	if err := example.RegisterOrdersRemote(provider, example.OrdersService{}); err != nil {
 		t.Fatal(err)
 	}
-	startMesa(t, provider)
+	rpctest.StartMesa(t, provider)
 	detect := direct.WithOutlierDetection(direct.WithFailureThreshold(1), direct.WithInitialCooldown(time.Minute))
-	caller := rpcMesa(t, registry, wego.WithWegoRPCOptions(detect), wego.WithWegoRPCRoutingTelemetry())
-	proxy, err := NewOrdersRemote(caller)
+	caller := rpctest.NewMesa(t, registry, wego.WithWegoRPCOptions(detect), wego.WithWegoRPCRoutingTelemetry())
+	proxy, err := example.NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,29 +289,29 @@ func TestMesaMethodIsolation(t *testing.T) {
 	}
 }
 
-type delayedOrders struct{ OrdersService }
+type delayedOrders struct{ example.OrdersService }
 
-func (delayedOrders) Get(ctx context.Context, id string) (Order, error) {
+func (delayedOrders) Get(ctx context.Context, id string) (example.Order, error) {
 	select {
 	case <-ctx.Done():
-		return Order{}, ctx.Err()
+		return example.Order{}, ctx.Err()
 	case <-time.After(15 * time.Millisecond):
-		return Order{ID: id, Status: "slow"}, nil
+		return example.Order{ID: id, Status: "slow"}, nil
 	}
 }
 
 func TestMesaAdaptiveOrders(t *testing.T) {
 	registry := wego.WithWegoRPCRegistry(&discovery.Memory{})
-	for _, provider := range []OrdersRemote{OrdersService{}, delayedOrders{}} {
-		m := rpcMesa(t, registry)
-		if err := RegisterOrdersRemote(m, provider); err != nil {
+	for _, provider := range []example.OrdersRemote{example.OrdersService{}, delayedOrders{}} {
+		m := rpctest.NewMesa(t, registry)
+		if err := example.RegisterOrdersRemote(m, provider); err != nil {
 			t.Fatal(err)
 		}
-		startMesa(t, m)
+		rpctest.StartMesa(t, m)
 	}
-	caller := rpcMesa(t, registry, wego.WithWegoRPCOptions(
+	caller := rpctest.NewMesa(t, registry, wego.WithWegoRPCOptions(
 		direct.WithSelector(selector.Adaptive()), direct.WithOutlierDetection()))
-	proxy, err := NewOrdersRemote(caller)
+	proxy, err := example.NewOrdersRemote(caller)
 	if err != nil {
 		t.Fatal(err)
 	}

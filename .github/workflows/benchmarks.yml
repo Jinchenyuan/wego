@@ -1,0 +1,31 @@
+name: RPC benchmarks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            rpc/go.sum
+            benchmarks/rpc/comparison/*/go.sum
+      - name: Compile isolated comparison modules
+        run: |
+          for module in kratos rpcx kitex; do
+            (cd "benchmarks/rpc/comparison/$module" && go test -mod=readonly -run '^$' ./...)
+          done
+      - name: Run short native benchmarks
+        shell: bash
+        run: bash benchmarks/rpc/smoke.sh | tee rpc-benchmarks.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpc-benchmarks
+          path: rpc-benchmarks.txt
+          if-no-files-found: error

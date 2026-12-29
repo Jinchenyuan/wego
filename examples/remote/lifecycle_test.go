@@ -1,4 +1,4 @@
-package remoteexample
+package remoteexample_test
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/Jinchenyuan/wego"
+	example "github.com/Jinchenyuan/wego/examples/remote"
+	"github.com/Jinchenyuan/wego/internal/rpctest"
 	"github.com/Jinchenyuan/wego/rpc/direct"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 )
@@ -26,11 +28,11 @@ func (r *trackedRegistry) Register(ctx context.Context, n discovery.Instance) (d
 func TestMesaRPCReadiness(t *testing.T) {
 	reg := &trackedRegistry{handles: make(map[string]discovery.Registration)}
 	server := func(id string) *wego.Mesa {
-		m := rpcMesa(t, wego.WithWegoRPCRegistry(reg), wego.WithServiceScheme(wego.ServiceScheme{InstanceID: id}))
-		if err := RegisterOrdersRemote(m, OrdersService{}); err != nil {
+		m := rpctest.NewMesa(t, wego.WithWegoRPCRegistry(reg), wego.WithServiceScheme(wego.ServiceScheme{InstanceID: id}))
+		if err := example.RegisterOrdersRemote(m, example.OrdersService{}); err != nil {
 			t.Fatal(err)
 		}
-		startMesa(t, m)
+		rpctest.StartMesa(t, m)
 		return m
 	}
 	first, second := server("one"), server("two")
@@ -49,13 +51,13 @@ func TestMesaRPCReadiness(t *testing.T) {
 
 func TestOrdersClientShutdown(t *testing.T) {
 	for _, running := range []bool{false, true} {
-		caller := rpcMesa(t, wego.WithWegoRPCRegistry(&discovery.Memory{}))
-		proxy, err := NewOrdersRemote(caller)
+		caller := rpctest.NewMesa(t, wego.WithWegoRPCRegistry(&discovery.Memory{}))
+		proxy, err := example.NewOrdersRemote(caller)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if running {
-			startMesa(t, caller)
+			rpctest.StartMesa(t, caller)
 		}
 		if err := caller.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)

@@ -1,14 +1,41 @@
 # Wego RPC v1
 
-Wego RPC is Mesa's only built-in RPC transport. The standalone runtime
-under `rpc/` also works independently of Mesa.
+Wego RPC is Mesa's built-in RPC transport. The runtime and generator are
+also available as the Go module `github.com/Jinchenyuan/wego/rpc`.
+
+## Standalone module
+
+Use Go 1.26 or later. In your contract package, define an exported Go
+interface and run the generator from the same module as the runtime.
+
+```sh
+go get github.com/Jinchenyuan/wego/rpc@main
+go run github.com/Jinchenyuan/wego/rpc/cmd/wego-gen -type OrdersRemote -service orders -transport wego
+go mod tidy
+```
+
+The import paths for `rpc`, `rpc/codec`, `rpc/direct` and the other RPC
+packages are unchanged. The module has no dependency on Mesa, Gin, Bun or
+Redis. The etcd and OpenTelemetry adapters live in `rpc/discovery/etcd`
+and `rpc/observe`. A program that imports only `rpc/direct` leaves those
+adapters out of the binary.
+
+See the [standalone contract](codegen/testdata/standalone/contract.go) and
+[round-trip test](codegen/testdata/standalone/contract_test.go) for JSON,
+Protobuf and Raw methods on one connection. From a checkout, run
+`go test -C rpc -count=1 -run '^TestStandaloneModule$' ./codegen` to generate
+and test this example in a temporary module.
+
+Applications that use Mesa should upgrade the [framework and RPC module
+together](../docs/rpc/README.md#local-development-and-releases).
 
 ## Mesa integration
 
-Generate the Mesa binding in the shared contract package. When upgrading
-an existing application, regenerate both peers with the updated generator,
-remove transport selection options and deploy matching endpoints. An older
-dual-transport generated file must be replaced before building.
+Generate the Mesa binding in the shared contract package. Older Mesa
+bindings import the removed `remote` package. Upgrade Wego and regenerate
+those bindings with the matching generator before building either peer.
+For handwritten code, import `rpc` for contracts and errors and `rpc/codec`
+for `JSONReader` and `JSONWriter`. The wire format is unchanged.
 
 ```sh
 wego-gen -type OrdersRemote -service orders
@@ -16,8 +43,9 @@ wego-gen -type OrdersRemote -service orders
 
 Call `RegisterOrdersRemote(provider, impl)` before `provider.Run(ctx)` and
 `NewOrdersRemote(caller)` to construct a reusable proxy. The default binding
-uses `rpc.Registrar` and the provider's `RPCClient()` method. The constructor
-also accepts optional defaults such as `rpc.WithTimeout(time.Second)`.
+uses `rpc.Registrar` for registration and `rpc.ClientProvider` to obtain
+a shared client. Mesa owns the client and closes it during shutdown.
+The constructor accepts optional defaults such as `rpc.WithTimeout(time.Second)`.
 
 ```go
 registry := wego.WithEtcdConfig(clientv3.Config{Endpoints: []string{"127.0.0.1:2379"}})
@@ -61,14 +89,15 @@ regenerate the files from the repository root.
 ```sh
 go run ./cmd/wego-gen -dir ./examples/rpc -type Echo -service echo -transport wego
 go test -run '^ExampleNewEchoRPC$' ./examples/rpc
-go generate ./examples/remote/... ./examples/rpc
-go test ./cmd/wego-gen ./rpc/... ./examples/rpc ./examples/remote/...
+go generate ./examples/remote ./examples/rpc ./internal/rpctest/detail
+go test ./cmd/wego-gen ./examples/rpc ./examples/remote ./internal/rpctest/detail
+go test -C rpc ./...
 ```
 
 In your contract package use a directive like this one.
 
 ```go
-//go:generate go run github.com/Jinchenyuan/wego/cmd/wego-gen -type OrdersRemote -service orders -transport wego
+//go:generate go run github.com/Jinchenyuan/wego/rpc/cmd/wego-gen -type OrdersRemote -service orders -transport wego
 ```
 
 | Target | Default file | Server registration | Client constructor |
@@ -110,14 +139,14 @@ every method, or `-codec json` for JSON methods including byte slices.
 Top-level Protobuf messages require the pointer pair signature. Use
 `emptypb.Empty` for an empty Protobuf request or response. Use
 `-fast-json` to specialize supported JSON records as in the
-[Details interface](../examples/remote/internal/detail/contract.go).
+[Details interface](../internal/rpctest/detail/contract.go).
 Binary methods keep their original payloads.
 
 Use `rpc.NewError(code, message)` for information intended for callers.
 Generated handlers preserve these errors through wrapping and sanitize
 other failures. Use `errors.As` with `*rpc.Error` for application errors
-and `*direct.Error` for framework failures. The existing `remote.Error` is
-an alias of `rpc.Error`. A failed proxy call returns a zero result.
+and `*direct.Error` for framework failures. A failed proxy call returns
+a zero result.
 
 ## Service registration and discovery
 
@@ -213,7 +242,9 @@ not import the etcd adapter.
 Run the integration tests against an isolated etcd endpoint.
 
 ```sh
-WEGO_TEST_ETCD=127.0.0.1:2379 go test -race -count=1 ./rpc/discovery/etcd ./examples/rpc
+export WEGO_TEST_ETCD=127.0.0.1:2379
+go test -C rpc -race -count=1 ./discovery/etcd
+go test -race -count=1 ./examples/rpc
 ```
 
 ### Optional outlier detection
@@ -273,7 +304,7 @@ defer caller.Shutdown(context.Background())
   outlier isolation is desired. Fixed-address clients and pools do not
   select instances and are unaffected.
 
-See the [two-provider fault tests and performance comparison](../examples/remote/adaptive/README.md).
+See the [two-provider fault tests and performance comparison](../docs/benchmarks/adaptive/README.md).
 
 ## Selectors
 
@@ -281,6 +312,24 @@ Import `github.com/Jinchenyuan/wego/rpc/selector`. Set the policy once
 on a service client and pass that client to any generated proxy. Existing
 proxies need no regeneration. Direct clients and address-bound pools already
 have a fixed destination and do not use selection.
+
+### How a service call is routed
+
+`direct.ServiceClient` owns discovery watches and TCP pools. Its
+[routing state](internal/routing/state.go) tracks eligible instances, load,
+latency and circuit health separately for each service. Changing a weight
+preserves the pool and feedback. Replacing an address or re-registering a
+removed ID creates a new generation. Calls already in flight can finish on
+the old pool without updating the replacement's health.
+
+The client reserves an instance and counts the call under one lock.
+Context-based routes and custom selectors run outside that lock. Before
+reserving their choice, the client checks that the original generation is
+still eligible and has room for a probe if required. The transport then
+reports the outcome and, for Adaptive, the measured round-trip time.
+Observers receive snapshots after the locks are released.
+
+### Built-in policies
 
 | Policy | Behavior |
 | --- | --- |
@@ -358,7 +407,7 @@ probes refresh the latency estimate. An expired request is never replayed.
   Calling `Select` directly or through a custom wrapper also uses P2C
   because only a directly installed policy receives transport feedback.
 
-See the [routing experiments](../examples/remote/adaptive/routing.md)
+See the [routing experiments](../docs/benchmarks/adaptive/routing.md)
 for comparisons under equal load, persistent slowness and timeouts.
 
 ### Routing diagnostics
@@ -436,7 +485,7 @@ tracing and restrict access to health snapshots, which include addresses.
 An explicit `direct.WithRoutingObserver` overrides Mesa's routing observer.
 Callbacks run synchronously outside client and pool locks. Keep them fast,
 concurrent-safe and independent of client shutdown. See the
-[multi-instance experiments](../examples/remote/adaptive/scale.md) for
+[multi-instance experiments](../docs/benchmarks/adaptive/scale.md) for
 overhead and recovery measurements.
 
 ### Custom selection
@@ -467,10 +516,11 @@ client, err := direct.NewServiceClient(registry, direct.WithSelector(policy))
   retired, replaced or isolated in the meantime, the client returns
   `discovery.ErrUnavailable`. Selector errors propagate without a fallback
   or replay. The client retains ownership of all connections.
-- See the [generated proxy tests](../examples/rpc/discovery_test.go) and
-  [selection tests](direct/selection_test.go). To measure selection and
-  release separately from TCP, run
-  `go test -run '^$' -bench '^BenchmarkSelector$' -benchmem ./rpc/direct`.
+- See the [generated proxy tests](../examples/rpc/discovery_test.go),
+  [selection tests](direct/selection_test.go) and
+  [routing state tests](internal/routing/state_test.go).
+  To measure selection and release separately from TCP, run
+  `go test -C rpc -run '^$' -bench '^Benchmark(Selector|OutlierSelector|TwoChoices)$' -benchmem ./direct`.
 
 ## Unary interceptors
 
@@ -569,16 +619,16 @@ an interceptor. See the [end-to-end example](../examples/rpc/observe_test.go).
   A nonpositive duration logs errors only. Install tracing before logging to
   include trace and span IDs. Built-in observers omit payloads, application
   metadata and error messages from logs, metric labels and span status.
-- Run `go test -run '^$' -bench '^BenchmarkUnaryHooks$' -benchmem ./examples/rpc`
+- Run `go test -run '^$' -bench '^BenchmarkUnaryHooks$' -benchmem ./benchmarks/rpc`
   to compare a generated loopback Ping with and without metrics.
 
 ## Multiplexed calls
 
 Use [the concurrent example](direct/example_test.go) as a starting point.
-The [stage 3 measurements](../examples/remote/mux/README.md) compare the
-two modes at equal connection counts. The [P0 measurements](../examples/remote/kratos-compare/p0/README.md)
+The [stage 3 measurements](../docs/benchmarks/mux/README.md) compare the
+two modes at equal connection counts. The [P0 measurements](../docs/benchmarks/kratos/p0/README.md)
 cover single-connection contention, batched I/O and generated Protobuf calls.
-The [P1 results](../examples/remote/kratos-compare/p1/README.md) measure
+The [P1 results](../docs/benchmarks/kratos/p1/README.md) measure
 tracing, metadata and client allocation changes against that baseline.
 
 - Create a server using `direct.NewMuxServer(opts...)`. Register typed
@@ -660,7 +710,7 @@ context cancellation.
 ## Serial direct calls
 
 See the [runnable Protobuf example](direct/example_test.go) and
-[paired measurements](../examples/remote/direct/README.md).
+[paired measurements](../docs/benchmarks/direct/README.md).
 
 1. Create a server with `direct.NewServer`. Before calling `Start`, register
    each service and method with `direct.Register`. A handler has signature
@@ -875,14 +925,14 @@ return c.Unmarshal(body, &result)
 Run from the repository root with Go 1.26 or later.
 
 ```sh
-go test ./rpc/...
-go test -race -count=40 ./rpc/...
-go test -run '^$' -bench . -benchmem -count=5 ./rpc/...
+go test -C rpc ./...
+go test -C rpc -race -count=40 ./...
+go test -C rpc -run '^$' -bench . -benchmem -count=5 ./...
 for target in DecodeHeader ParseFrame DecodeMetadata; do
-  go test -run '^$' -fuzz="^Fuzz${target}$" -fuzztime=30s ./rpc/internal/protocol
+  go test -C rpc -run '^$' -fuzz="^Fuzz${target}$" -fuzztime=30s ./internal/protocol
 done
 for target in JSONCodec ProtobufCodec; do
-  go test -run '^$' -fuzz="^Fuzz${target}$" -fuzztime=30s ./rpc/codec
+  go test -C rpc -run '^$' -fuzz="^Fuzz${target}$" -fuzztime=30s ./codec
 done
 ```
 

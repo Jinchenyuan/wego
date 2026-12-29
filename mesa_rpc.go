@@ -17,6 +17,11 @@ import (
 
 var ErrWegoRPCNotConfigured = errors.New("Wego RPC transport is not configured")
 
+var (
+	_ rpc.ClientProvider = (*Mesa)(nil)
+	_ rpc.Registrar      = (*Mesa)(nil)
+)
+
 // RPCClient returns the shared native client. Mesa owns its lifetime.
 func (m *Mesa) RPCClient() (rpc.Client, error) {
 	if m == nil || m.native == nil {
@@ -61,9 +66,6 @@ func (m *Mesa) configureRPC() error {
 	scheme := cfg.Service
 	// Applications without RPC configuration can run without a registry.
 	if m.etcdCtl == nil && !m.opts.registrySet {
-		if cfg != (RPCConfig{}) || len(m.opts.nativeOptions) != 0 || m.opts.routingTelemetry {
-			return ErrEtcdNotConfigured
-		}
 		return nil
 	}
 
@@ -74,9 +76,6 @@ func (m *Mesa) configureRPC() error {
 			return err
 		}
 		reg = r
-	}
-	if rpc.IsNil(reg) {
-		return fmt.Errorf("%w: nil registry", ErrWegoRPCNotConfigured)
 	}
 	hooks := []rpc.Interceptor{observe.Tracing(m.Telemetry.TracerProvider()), observe.Metrics(m.Metrics)}
 	opts := []direct.Option{direct.WithClientInterceptor(hooks...), direct.WithServerInterceptor(hooks...), direct.WithInstanceID(scheme.InstanceID)}
@@ -89,6 +88,8 @@ func (m *Mesa) configureRPC() error {
 	if err != nil {
 		return fmt.Errorf("create Wego RPC client: %w", err)
 	}
+	// Proxies can be used before Run, even if the listener never starts.
+	m.own(client.Close)
 	addr := cfg.ListenAddress
 	if addr == "" {
 		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(scheme.Port))
@@ -147,13 +148,4 @@ func (n *nativeRPC) CheckRegistration(ctx context.Context) error {
 		return errors.New("Wego RPC instance is not registered")
 	}
 	return nil
-}
-
-// Proxies can be created before Run. Also release their resources on
-// rollback, even when this transport never entered the startup loop.
-func (m *Mesa) closeRPCClient() error {
-	if m.native == nil {
-		return nil
-	}
-	return m.native.client.Close()
 }

@@ -136,7 +136,7 @@ func (s *session) wait(q *request) result {
 			}
 		}
 		r := result{err: err, responseTimeout: err == context.DeadlineExceeded && q.id != 0 && q.id <= s.written.Load()}
-		if r.responseTimeout && s.pool.cfg.decay > 0 {
+		if r.responseTimeout && s.pool.cfg.measureRTT {
 			r.rtt = q.until.Sub(q.started)
 		}
 		return r
@@ -161,7 +161,7 @@ func (s *session) prepareLocked(q *request) bool {
 		return false
 	}
 	var remaining time.Duration
-	if p.cfg.decay > 0 {
+	if p.cfg.measureRTT {
 		q.started = time.Now()
 		remaining = q.until.Sub(q.started)
 	} else {
@@ -195,7 +195,7 @@ func (s *session) flushRequests(batch *frameBatch, deadline time.Time) error {
 	if err := batch.flush(s.conn, deadline, &s.pool.buffers); err != nil {
 		return err
 	}
-	if s.pool.onFailure != nil || s.pool.cfg.decay > 0 {
+	if s.pool.onFailure != nil || s.pool.cfg.measureRTT {
 		s.written.Store(s.last)
 	}
 	return nil
@@ -368,9 +368,9 @@ func (s *session) receive(h protocol.Header, f protocol.Frame, buf *transport.Co
 		// Receipt proves the request reached the peer even if the writer
 		// has not published its water mark yet. Sample at handoff so a
 		// descheduled caller cannot turn a timely reply into a timeout.
-		late := (p.onFailure != nil || p.cfg.decay > 0) && !s.lastRead.Before(q.until)
+		late := (p.onFailure != nil || p.cfg.measureRTT) && !s.lastRead.Before(q.until)
 		reply := result{frame: f, buf: buf, responseTimeout: late}
-		if p.cfg.decay > 0 {
+		if p.cfg.measureRTT {
 			reply.rtt = s.lastRead.Sub(q.started)
 		}
 		q.reply <- reply

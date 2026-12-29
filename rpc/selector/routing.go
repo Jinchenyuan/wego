@@ -43,52 +43,52 @@ func Target(ctx context.Context) string {
 // back to another instance when the requested node is missing or unhealthy.
 func ByID() Selector { return balance.Route{Name: "by_id", Pick: byID} }
 
-func byID(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
+func byID(ctx context.Context, nodes []discovery.Instance) (int, error) {
 	if err := ctx.Err(); err != nil {
-		return discovery.Instance{}, err
+		return -1, err
 	}
 	if len(nodes) == 0 {
-		return discovery.Instance{}, discovery.ErrNoInstances
+		return -1, discovery.ErrNoInstances
 	}
 	id := Target(ctx)
 	if id == "" {
-		return discovery.Instance{}, ErrMissingTarget
+		return -1, ErrMissingTarget
 	}
-	for _, n := range nodes {
+	for i, n := range nodes {
 		if n.ID == id {
-			return n, nil
+			return i, nil
 		}
 	}
-	return discovery.Instance{}, discovery.ErrUnavailable
+	return -1, discovery.ErrUnavailable
 }
 
 // ConsistentHash uses rendezvous hashing of the key from WithHashKey and
 // the stable instance ID. Removing a node remaps only its own keys.
 func ConsistentHash() Selector { return balance.Route{Name: "consistent_hash", Pick: consistentHash} }
 
-func consistentHash(ctx context.Context, nodes []discovery.Instance) (discovery.Instance, error) {
+func consistentHash(ctx context.Context, nodes []discovery.Instance) (int, error) {
 	if err := ctx.Err(); err != nil {
-		return discovery.Instance{}, err
+		return -1, err
 	}
 	if len(nodes) == 0 {
-		return discovery.Instance{}, discovery.ErrNoInstances
+		return -1, discovery.ErrNoInstances
 	}
 	key := HashKey(ctx)
 	if key == "" {
-		return discovery.Instance{}, ErrMissingHashKey
+		return -1, ErrMissingHashKey
 	}
 	var prefix xxhash.Digest
 	prefix.Reset()
 	prefix.WriteString(key)
 	prefix.WriteString("\x00")
-	var best discovery.Instance
+	var best int
 	var highest uint64
 	for i, n := range nodes {
 		h := prefix
 		h.WriteString(n.ID)
 		score := h.Sum64()
-		if i == 0 || score > highest || score == highest && n.ID < best.ID {
-			best, highest = n, score
+		if i == 0 || score > highest || score == highest && n.ID < nodes[best].ID {
+			best, highest = i, score
 		}
 	}
 	return best, nil

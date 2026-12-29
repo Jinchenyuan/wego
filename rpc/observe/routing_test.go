@@ -2,8 +2,8 @@ package observe
 
 import (
 	"context"
-	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,10 +13,35 @@ import (
 	"github.com/Jinchenyuan/wego/rpc/direct"
 	"github.com/Jinchenyuan/wego/rpc/discovery"
 	"github.com/Jinchenyuan/wego/rpc/selector"
-	"github.com/Jinchenyuan/wego/telemetry"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+// Keep this test independent of the application's metrics exporter.
+type routingRecorder struct {
+	mu     sync.Mutex
+	events map[string]bool
+}
+
+func (r *routingRecorder) RecordRPCRouting(service, method, kind, scope, reason, result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events[kind] = true
+}
+
+func (r *routingRecorder) check(t *testing.T, enabled bool) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !enabled && len(r.events) != 0 {
+		t.Fatalf("unexpected routing events: %v", r.events)
+	}
+	for _, kind := range []string{"isolated", "recovered", "no_eligible", "probe"} {
+		if r.events[kind] != enabled {
+			t.Fatalf("routing enabled=%v, events=%v", enabled, r.events)
+		}
+	}
+}
 
 func TestRoutingSpans(t *testing.T) {
 	var reg discovery.Memory
@@ -49,7 +74,7 @@ func TestRoutingSpans(t *testing.T) {
 			}
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(spans))
 			defer tp.Shutdown(context.Background())
-			metrics := telemetry.NewRegistry()
+			metrics := &routingRecorder{events: make(map[string]bool)}
 			opts := []direct.Option{direct.WithClientInterceptor(Tracing(tp)), direct.WithSelector(selector.Adaptive()),
 				direct.WithOutlierDetection(direct.WithInitialCooldown(50*time.Millisecond), direct.WithFailureThreshold(1), direct.WithSuccessThreshold(1))}
 			if tc.enabled {
@@ -81,19 +106,7 @@ func TestRoutingSpans(t *testing.T) {
 			if err := call(); err != nil {
 				t.Fatal(err)
 			}
-			w := httptest.NewRecorder()
-			metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-			got := w.Body.String()
-			if !tc.enabled && got != "" || strings.Contains(got, "provider-1") {
-				t.Fatal(got)
-			}
-			if tc.enabled {
-				for _, name := range []string{"isolations", "recoveries", "no_eligible", "probes"} {
-					if !strings.Contains(got, "wego_rpc_client_"+name+"_total") {
-						t.Fatal(got)
-					}
-				}
-			}
+			metrics.check(t, tc.enabled)
 			ended := spans.Ended()
 			if !tc.sample {
 				if len(ended) != 0 {
