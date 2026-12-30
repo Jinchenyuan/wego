@@ -38,16 +38,16 @@ requires `postgres.WithDSN` and an explicitly migrated schema. Workers may
 register additional handlers before `Run`. Set `ProducerOnly: true` for
 services that manage tasks without executing them.
 
-## Pub/Sub configuration
+## Messaging configuration
 
-Append [Pub/Sub component options](pubsub.md#mesa-integration) before calling
+Append [Messaging component options](messaging.md#mesa-integration) before calling
 `wego.ValidateOptions` or `wego.New`. Both check backend capabilities, service
 options and subscriptions without opening consumers. The Redis backend
 requires a configured Redis resource, in either option order. Check
-`errors.Is(err, mesapubsubredis.ErrRedisNotConfigured)` for a missing client.
+`errors.Is(err, messagingredis.ErrRedisNotConfigured)` for a missing client.
 
 Enable `Metrics` and `Tracing` separately per component. Both default to
-false. Group snapshots require `pubsub.WithGroupStats` and either Mesa
+false. Group snapshots require `messaging.WithGroupStats` and either Mesa
 metrics or an application observer. Trace export uses Mesa's existing
 OpenTelemetry configuration.
 

@@ -1,0 +1,48 @@
+name: Messaging benchmarks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WEGO_REDIS_ADDR: 127.0.0.1:6379
+      OUT: ${{ github.workspace }}/results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            rpc/go.sum
+            messaging/go.mod
+            messaging/observe/go.sum
+            messaging/stream/redis/go.sum
+      - name: Start dedicated Redis
+        run: |
+          docker run -d --rm --name wego-messaging-bench -p 127.0.0.1:6379:6379 redis:7.4.0 \
+            redis-server --save "" --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy noeviction
+          timeout 30 bash -c 'until docker exec wego-messaging-bench redis-cli ping | grep -q PONG; do sleep 1; done'
+      - name: Run benchmarks and reliability tests
+        shell: bash
+        run: |
+          mkdir -p "$OUT"
+          for mode in core matrix profile stress restart soak; do
+            bash benchmarks/messaging/run.sh "$mode" 2>&1 | tee "$OUT/$mode.log"
+          done
+      - if: always()
+        run: docker stop wego-messaging-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: messaging-benchmarks
+          path: |
+            results/*.log
+            results/*.soak
+            results/*.cpu
+            results/*.mem
+            results/*.mutex
+            results/*.block

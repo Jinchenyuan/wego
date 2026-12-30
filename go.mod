@@ -3,9 +3,9 @@ module github.com/Jinchenyuan/wego
 go 1.26.0
 
 require (
-	github.com/Jinchenyuan/wego/pubsub v0.1.0
-	github.com/Jinchenyuan/wego/pubsub/observe v0.1.0
-	github.com/Jinchenyuan/wego/pubsub/stream/redis v0.1.0
+	github.com/Jinchenyuan/wego/messaging v0.1.0
+	github.com/Jinchenyuan/wego/messaging/observe v0.1.0
+	github.com/Jinchenyuan/wego/messaging/stream/redis v0.1.0
 	github.com/Jinchenyuan/wego/rpc v0.1.0
 	github.com/Jinchenyuan/wego/scheduler v0.1.0
 	github.com/Jinchenyuan/wego/scheduler/observe v0.1.0
@@ -87,11 +87,11 @@ require (
 
 replace github.com/Jinchenyuan/wego/rpc => ./rpc
 
-replace github.com/Jinchenyuan/wego/pubsub => ./pubsub
+replace github.com/Jinchenyuan/wego/messaging => ./messaging
 
-replace github.com/Jinchenyuan/wego/pubsub/observe => ./pubsub/observe
+replace github.com/Jinchenyuan/wego/messaging/observe => ./messaging/observe
 
-replace github.com/Jinchenyuan/wego/pubsub/stream/redis => ./pubsub/stream/redis
+replace github.com/Jinchenyuan/wego/messaging/stream/redis => ./messaging/stream/redis
 
 replace github.com/Jinchenyuan/wego/scheduler => ./scheduler
 

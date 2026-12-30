@@ -11,9 +11,9 @@ or use [PostgreSQL](scheduler/store/postgres/README.md) to persist tasks across 
 producer-only services with shared resources and readiness checks.
 [Scheduler observability](scheduler/observe/README.md) adds Prometheus
 metrics, linked OpenTelemetry traces and structured logs.
-[Pub/Sub](pubsub/README.md) supports in-memory messaging,
-[Redis Streams](pubsub/stream/redis/README.md) and custom backends.
-[Register Pub/Sub with Mesa](docs/guides/pubsub.md#mesa-integration) to share Redis, expose metrics and monitor consumer readiness.
+[Wego Messaging](messaging/README.md) supports in-memory streams,
+[Redis Streams](messaging/stream/redis/README.md) and custom backends.
+[Register Messaging with Mesa](docs/guides/messaging.md#mesa-integration) to share Redis, expose metrics and monitor consumer readiness.
 The [Wego RPC module](rpc/README.md#standalone-module) includes the client, server and code generator.
 
 ## Install
@@ -33,11 +33,11 @@ observability as needed.
 go get github.com/Jinchenyuan/wego/scheduler@v0.1.0
 ```
 
-For standalone messaging, install [Wego Pub/Sub](pubsub/README.md#install).
+For standalone messaging, install [Wego Messaging](messaging/README.md#install).
 The core includes the in-memory stream. Redis and observability are optional.
 
 ```sh
-go get github.com/Jinchenyuan/wego/pubsub@v0.1.0
+go get github.com/Jinchenyuan/wego/messaging@v0.1.0
 ```
 
 For an RPC-only application, install the standalone module instead. The

@@ -7,8 +7,8 @@
 | [Mesa](../../mesa.go) | Validates configuration, constructs clients and coordinates the application lifecycle |
 | [Transport](../../transport/) | Runs HTTP and TCP servers registered with Mesa |
 | [RPC](../../rpc/README.md) | Provides typed contracts, discovery, routing and multiplexed TCP calls |
-| [Components](../guides/components.md) | Run application services such as Pub/Sub |
-| [Integrations](../../integration/) | Supply optional PostgreSQL and Redis resources and Pub/Sub factories |
+| [Components](../guides/components.md) | Run application services such as Messaging |
+| [Integrations](../../integration/) | Supply optional PostgreSQL and Redis resources and Messaging factories |
 | [Infrastructure](../../internal/infrastructure/) | Implements driver setup for the integrations and Mesa's built-in etcd client |
 
 [Mesa resource setup](../../mesa_resources.go) starts telemetry before opening
@@ -45,17 +45,17 @@ The [Mesa integration](../guides/scheduler.md) registers the native
 readiness without claiming work. Mesa waits for workers to drain before
 closing owned memory stores and the shared PostgreSQL pool.
 
-[Pub/Sub](../../pubsub/README.md) is a standalone module.
+[Messaging](../../messaging/README.md) is a standalone module.
 It provides bounded in-process queues through `stream/memory`, supports
 user-supplied streams and includes reusable `streamtest` contract checks.
 The service runs a bounded worker pool per subscription and settles deliveries
 after handling. Applications may also drive consumers directly. The optional
-[Redis Streams adapter](../../pubsub/stream/redis/README.md) has its own Go
+[Redis Streams adapter](../../messaging/stream/redis/README.md) has its own Go
 module so the core stays independent of go-redis and Mesa. The optional
-[observe module](../../pubsub/observe/README.md) implements tracing, logs
+[observe module](../../messaging/observe/README.md) implements tracing, logs
 and metrics through public middleware and observer hooks.
 
-The [Mesa integration](../guides/pubsub.md#mesa-integration) builds a service
+The [Mesa integration](../guides/messaging.md#mesa-integration) builds a service
 after resources open. Importing the memory or custom stream integration keeps
 go-redis out of the application's production imports. The Redis backend
 factory lives in a separate package and borrows Mesa's client. Component
@@ -87,7 +87,7 @@ With etcd it verifies the stored values and lease ownership. Client-only
 instances have no registration check. Liveness is independent of registration.
 
 Components implementing `CheckReady(context.Context) error` contribute
-`component.<name>` checks while Mesa is running. A terminal Pub/Sub failure
+`component.<name>` checks while Mesa is running. A terminal Messaging failure
 makes readiness fail immediately, including while accepted deliveries drain.
 HTTP, RPC and unrelated components remain active. On a shutdown deadline,
 Mesa signals cancellation to components supporting both Stop and Wait. It

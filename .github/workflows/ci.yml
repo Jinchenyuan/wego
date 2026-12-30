@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: ['.', 'rpc', 'pubsub', 'pubsub/observe', 'scheduler', 'scheduler/observe']
+        module: ['.', 'rpc', 'messaging', 'messaging/observe', 'scheduler', 'scheduler/observe']
     env:
       GOWORK: 'off'
     defaults:
@@ -28,9 +28,9 @@ jobs:
             rpc/go.sum
             scheduler/go.mod
             scheduler/observe/go.sum
-            pubsub/go.mod
-            pubsub/observe/go.sum
-            pubsub/stream/redis/go.sum
+            messaging/go.mod
+            messaging/observe/go.sum
+            messaging/stream/redis/go.sum
       - if: matrix.module == '.'
         run: test -z "$(gofmt -l .)"
       - run: go mod tidy -diff
@@ -56,7 +56,7 @@ jobs:
       WEGO_REDIS_ADDR: 127.0.0.1:6379
     defaults:
       run:
-        working-directory: pubsub/stream/redis
+        working-directory: messaging/stream/redis
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -69,16 +69,16 @@ jobs:
             rpc/go.sum
             scheduler/go.mod
             scheduler/observe/go.sum
-            pubsub/go.mod
-            pubsub/observe/go.sum
-            pubsub/stream/redis/go.sum
+            messaging/go.mod
+            messaging/observe/go.sum
+            messaging/stream/redis/go.sum
       - run: go mod tidy -diff
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: go test -race -count=1 ./integration/pubsub/redis ./benchmarks/pubsub
+      - run: go test -race -count=1 ./integration/messaging/redis ./benchmarks/messaging
         working-directory: .
-      - run: bash benchmarks/pubsub/run.sh smoke
+      - run: bash benchmarks/messaging/run.sh smoke
         working-directory: .
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 

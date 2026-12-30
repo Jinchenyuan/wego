@@ -28,7 +28,7 @@ use Mesa without compiling Bun or go-redis.
 | PostgreSQL | `postgres.WithDSN(dsn)` | `postgres.DB(m)` | PostgreSQL DSN |
 | Redis | `redis.WithConfig(cfg)` | `redis.Client(m)` | Redis address |
 | [Scheduler](scheduler.md) | `mesascheduler.WithConfig(cfg)` | `mesascheduler.Get(m)` | Memory, a borrowed store or Mesa PostgreSQL |
-| [Pub/Sub](pubsub.md#mesa-integration) | `mesapubsub.WithConfig(cfg)` | `mesapubsub.Get(m)` | Memory, a caller-owned stream or Mesa Redis |
+| [Messaging](messaging.md#mesa-integration) | `mesamessaging.WithConfig(cfg)` | `mesamessaging.Get(m)` | Memory, a caller-owned stream or Mesa Redis |
 
 These lookups return a value and a boolean. Use the `Must` variants below
 when the dependency is required. Mesa owns the clients and closes them on
@@ -41,15 +41,15 @@ import (
     "github.com/Jinchenyuan/wego"
     "github.com/Jinchenyuan/wego/integration/postgres"
     "github.com/Jinchenyuan/wego/integration/redis"
-    mesapubsub "github.com/Jinchenyuan/wego/integration/pubsub"
-    mesaredis "github.com/Jinchenyuan/wego/integration/pubsub/redis"
+    mesamessaging "github.com/Jinchenyuan/wego/integration/messaging"
+    mesaredis "github.com/Jinchenyuan/wego/integration/messaging/redis"
 )
 
 func run(ctx context.Context, dsn string) error {
     m, err := wego.New(
         postgres.WithDSN(dsn),
         redis.WithConfig(redis.Config{Addr: "127.0.0.1:6379"}),
-        mesapubsub.WithConfig(mesapubsub.Config{
+        mesamessaging.WithConfig(mesamessaging.Config{
             Backend: mesaredis.Backend(),
         }),
     )
@@ -62,10 +62,10 @@ func run(ctx context.Context, dsn string) error {
 ```
 
 Use `postgres.MustDB(m)` and `redis.MustClient(m)` for required resources.
-Use `mesapubsub.MustGet(m)` for the default Pub/Sub service, or pass a
+Use `mesamessaging.MustGet(m)` for the default Messaging service, or pass a
 custom name as the second argument.
 
-The Pub/Sub backend and explicit name override native service options.
+The Messaging backend and explicit name override native service options.
 Opt-in tracing runs before custom middleware so hooks can read the active span.
 
 ## Custom resources and components

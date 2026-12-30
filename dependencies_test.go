@@ -14,15 +14,15 @@ func TestIntegrationDependencyBoundaries(t *testing.T) {
 		redis = "github.com/redis/go-redis"
 	)
 	core := []string{
-		bun, redis, root + "/integration", root + "/pubsub", root + "/scheduler",
+		bun, redis, root + "/integration", root + "/messaging", root + "/scheduler",
 		root + "/internal/infrastructure/postgres", root + "/internal/infrastructure/redis",
 	}
 	forbidden := map[string][]string{
 		root:                                     core,
 		root + "/telemetry":                      core,
 		root + "/integration/postgres":           {redis},
-		root + "/integration/pubsub":             {redis, bun},
-		root + "/integration/pubsub/redis":       {bun},
+		root + "/integration/messaging":          {redis, bun},
+		root + "/integration/messaging/redis":    {bun},
 		root + "/integration/redis":              {bun},
 		root + "/integration/scheduler":          {redis, bun, root + "/scheduler/store/postgres", root + "/integration/postgres"},
 		root + "/integration/scheduler/postgres": {redis},
