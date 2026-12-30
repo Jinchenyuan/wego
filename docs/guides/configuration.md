@@ -27,8 +27,16 @@ before startup. Include any `WithWegoRPCRegistry` override and
 slice. A blank telemetry service name falls back to the final profile name.
 
 Validation can report several fields at once. Use `var field *wego.ConfigError`
-and `errors.As(err, &field)` to inspect the first invalid field. Use `errors.Is` to check for
-`ErrDBNotConfigured` and `ErrNotifierNotConfigured` from `integration/reminder`.
+and `errors.As(err, &field)` to inspect the first invalid field.
+
+## Scheduler configuration
+
+Add [Scheduler options](scheduler.md) to the final Mesa option slice. The
+backend is required. Validation checks options, declared handlers and the
+final resource set without opening a connection. The PostgreSQL backend
+requires `postgres.WithDSN` and an explicitly migrated schema. Workers may
+register additional handlers before `Run`. Set `ProducerOnly: true` for
+services that manage tasks without executing them.
 
 ## Pub/Sub configuration
 
@@ -68,8 +76,8 @@ func newProvider(roots *x509.CertPool) (*wego.Mesa, error) {
 
 Tracing is configured per Mesa instance and is disabled by default. When
 enabled, Wego exports spans through OTLP gRPC and automatically instruments the
-HTTP server, Wego RPC handlers and clients, PostgreSQL, Redis and Reminder
-delivery. W3C trace context is propagated through HTTP headers.
+HTTP server, Wego RPC handlers and clients, PostgreSQL and Redis.
+W3C trace context is propagated through HTTP headers.
 
 ```go
 cfg := wego.Config{
@@ -89,9 +97,8 @@ mesa, err := wego.New(opts...)
 ```
 
 The default `/metrics` endpoint remains available and includes bounded-label
-request, database, Redis and Reminder counters and duration summaries.
-Telemetry never records request bodies, message payloads, credentials, user
-IDs, or reminder keys.
+request, database and Redis counters and duration summaries.
+Telemetry never records request bodies, message payloads, credentials or user IDs.
 
 ## Application configuration
 

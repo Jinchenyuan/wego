@@ -9,31 +9,26 @@ if err := mesa.RegisterComponent(svc); err != nil {
 	panic(err)
 }
 
-component, ok := mesa.GetComponent("reminder")
+component, ok := mesa.GetComponent(svc.Name())
 if !ok {
 	panic("component not found")
 }
 
-reminderSvc, ok := wego.GetComponentAs[*reminder.Service](mesa, "reminder")
-if !ok {
-	panic("unexpected component type")
-}
-
+// For a concrete component type, use wego.GetComponentAs[T].
 _ = component
-_ = reminderSvc
 ```
 
 ## Optional integrations
 
 Import the integrations your application uses. HTTP and RPC applications can
-use Mesa without compiling Bun, go-redis or Reminder.
+use Mesa without compiling Bun or go-redis.
 
 | Integration | Option | Borrow from Mesa | Dependencies |
 | --- | --- | --- | --- |
 | PostgreSQL | `postgres.WithDSN(dsn)` | `postgres.DB(m)` | PostgreSQL DSN |
 | Redis | `redis.WithConfig(cfg)` | `redis.Client(m)` | Redis address |
+| [Scheduler](scheduler.md) | `mesascheduler.WithConfig(cfg)` | `mesascheduler.Get(m)` | Memory, a borrowed store or Mesa PostgreSQL |
 | [Pub/Sub](pubsub.md#mesa-integration) | `mesapubsub.WithConfig(cfg)` | `mesapubsub.Get(m)` | Memory, a caller-owned stream or Mesa Redis |
-| [Reminder](reminder.md) | `mesareminder.WithConfig(cfg)` | `mesareminder.Get(m)` | PostgreSQL and a notifier |
 
 These lookups return a value and a boolean. Use the `Must` variants below
 when the dependency is required. Mesa owns the clients and closes them on
@@ -42,47 +37,36 @@ shutdown. Do not close a borrowed client.
 ```go
 import (
     "context"
-    "time"
 
     "github.com/Jinchenyuan/wego"
     "github.com/Jinchenyuan/wego/integration/postgres"
     "github.com/Jinchenyuan/wego/integration/redis"
-    mesareminder "github.com/Jinchenyuan/wego/integration/reminder"
-    "github.com/Jinchenyuan/wego/reminder"
+    mesapubsub "github.com/Jinchenyuan/wego/integration/pubsub"
+    mesaredis "github.com/Jinchenyuan/wego/integration/pubsub/redis"
 )
 
-func run(ctx context.Context, dsn string, notifier reminder.Notifier) error {
+func run(ctx context.Context, dsn string) error {
     m, err := wego.New(
         postgres.WithDSN(dsn),
         redis.WithConfig(redis.Config{Addr: "127.0.0.1:6379"}),
-        mesareminder.WithConfig(mesareminder.Config{
-            Notifier: notifier, PollInterval: 2 * time.Second,
+        mesapubsub.WithConfig(mesapubsub.Config{
+            Backend: mesaredis.Backend(),
         }),
     )
     if err != nil {
         return err
     }
     defer m.Shutdown(context.Background())
-
-    // In production, run the migration in deployment tooling.
-    if err := reminder.Migrate(ctx, postgres.MustDB(m)); err != nil {
-        return err
-    }
     return m.Run(ctx)
 }
 ```
 
-To migrate an existing application, move driver settings out of `wego.Config`
-and append the integration options to the slice returned by `Config.Options()`.
-Replace direct Mesa field access with `postgres.MustDB(m)` and
-`redis.MustClient(m)`. Each component option enables one service. Omit the
-option to disable it. Use `mesareminder.MustGet(m)` for the default service,
-or pass a custom name as the second argument.
+Use `postgres.MustDB(m)` and `redis.MustClient(m)` for required resources.
+Use `mesapubsub.MustGet(m)` for the default Pub/Sub service, or pass a
+custom name as the second argument.
 
 The Pub/Sub backend and explicit name override native service options.
 Opt-in tracing runs before custom middleware so hooks can read the active span.
-Reminder applies its named settings after native options and adds telemetry last. Applications can also use the standalone `reminder` package
-with their own PostgreSQL pool.
 
 ## Custom resources and components
 

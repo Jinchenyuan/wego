@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: ['.', 'rpc', 'pubsub', 'pubsub/observe']
+        module: ['.', 'rpc', 'pubsub', 'pubsub/observe', 'scheduler', 'scheduler/observe']
     env:
       GOWORK: 'off'
     defaults:
@@ -26,6 +26,8 @@ jobs:
           cache-dependency-path: |
             go.sum
             rpc/go.sum
+            scheduler/go.mod
+            scheduler/observe/go.sum
             pubsub/go.mod
             pubsub/observe/go.sum
             pubsub/stream/redis/go.sum
@@ -65,6 +67,8 @@ jobs:
           cache-dependency-path: |
             go.sum
             rpc/go.sum
+            scheduler/go.mod
+            scheduler/observe/go.sum
             pubsub/go.mod
             pubsub/observe/go.sum
             pubsub/stream/redis/go.sum
@@ -75,5 +79,49 @@ jobs:
       - run: go test -race -count=1 ./integration/pubsub/redis ./benchmarks/pubsub
         working-directory: .
       - run: bash benchmarks/pubsub/run.sh smoke
+        working-directory: .
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  postgres-scheduler:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: wego_scheduler
+          POSTGRES_PASSWORD: wego_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d wego_scheduler"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      GOWORK: 'off'
+      WEGO_POSTGRES_TEST_DSN: postgres://postgres:wego_test@127.0.0.1:5432/wego_scheduler?sslmode=disable
+    defaults:
+      run:
+        working-directory: scheduler/store/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            rpc/go.sum
+            scheduler/go.mod
+            scheduler/observe/go.sum
+            scheduler/store/postgres/go.sum
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go test -race -count=1 ./integration/scheduler/...
+        working-directory: .
+      - run: bash benchmarks/scheduler/run.sh smoke
         working-directory: .
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

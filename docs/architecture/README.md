@@ -7,17 +7,16 @@
 | [Mesa](../../mesa.go) | Validates configuration, constructs clients and coordinates the application lifecycle |
 | [Transport](../../transport/) | Runs HTTP and TCP servers registered with Mesa |
 | [RPC](../../rpc/README.md) | Provides typed contracts, discovery, routing and multiplexed TCP calls |
-| [Components](../guides/components.md) | Run application services such as Reminder and Pub/Sub |
-| [Integrations](../../integration/) | Supply optional PostgreSQL and Redis resources and factories for Reminder and Pub/Sub |
+| [Components](../guides/components.md) | Run application services such as Pub/Sub |
+| [Integrations](../../integration/) | Supply optional PostgreSQL and Redis resources and Pub/Sub factories |
 | [Infrastructure](../../internal/infrastructure/) | Implements driver setup for the integrations and Mesa's built-in etcd client |
 
 [Mesa resource setup](../../mesa_resources.go) starts telemetry before opening
 configured clients so their hooks share the same metrics and tracing runtime.
 The root package and telemetry package compile independently of both database
 drivers. Applications opt into each [integration](../guides/components.md).
-Reminder borrows the PostgreSQL pool and the built-in etcd registry borrows
-Mesa's etcd connection. Mesa closes the clients after their consumers stop.
-An application that supplies its own
+The built-in etcd registry borrows Mesa's etcd connection. Mesa closes the
+clients after their consumers stop. An application that supplies its own
 registry remains responsible for that registry's lifetime.
 
 The RPC runtime and generator form a [separate module](../../rpc/go.mod).
@@ -25,6 +24,26 @@ Mesa supplies lifecycle management and telemetry through RPC interfaces.
 A [standalone RPC client](../../examples/rpc/contract_test.go) owns its pool
 and the application stops its server. See the [module guide](../rpc/README.md)
 for development and release commands.
+
+[Scheduler](../../scheduler/README.md) is a standalone, standard-library-only
+module. A producer can create tasks without a local handler. Stores isolate
+tasks by namespace and bind each claim to a lease. Applications can share
+an in-process `store/memory` instance or supply a custom store and verify it
+with `storetest`. Each running service polls only for registered types,
+reserves one worker per claim through settlement and renews active leases
+during graceful shutdown. The application owns the store and worker lifetime.
+The optional [PostgreSQL store](../../scheduler/store/postgres/README.md)
+borrows a `*sql.DB`. Short transactions claim rows with `SKIP LOCKED`.
+Each lease has a fresh token so an old worker cannot overwrite a newer
+attempt. Schema migration is an explicit deployment step.
+The optional [observe module](../../scheduler/observe/README.md) uses
+public middleware and observer hooks. A service can periodically collect
+namespace snapshots from a store implementing `scheduler.StatsProvider`.
+Metric scrapes only read local state.
+The [Mesa integration](../guides/scheduler.md) registers the native
+`*scheduler.Service` as a component. Producer-only instances check store
+readiness without claiming work. Mesa waits for workers to drain before
+closing owned memory stores and the shared PostgreSQL pool.
 
 [Pub/Sub](../../pubsub/README.md) is a standalone module.
 It provides bounded in-process queues through `stream/memory`, supports

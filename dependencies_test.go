@@ -14,18 +14,18 @@ func TestIntegrationDependencyBoundaries(t *testing.T) {
 		redis = "github.com/redis/go-redis"
 	)
 	core := []string{
-		bun, redis, root + "/integration", root + "/pubsub", root + "/reminder",
+		bun, redis, root + "/integration", root + "/pubsub", root + "/scheduler",
 		root + "/internal/infrastructure/postgres", root + "/internal/infrastructure/redis",
 	}
 	forbidden := map[string][]string{
-		root:                               core,
-		root + "/telemetry":                core,
-		root + "/integration/postgres":     {redis},
-		root + "/integration/pubsub":       {redis, bun},
-		root + "/integration/pubsub/redis": {bun},
-		root + "/integration/reminder":     {redis},
-		root + "/integration/redis":        {bun},
-		root + "/reminder":                 {redis, root + "/integration"},
+		root:                                     core,
+		root + "/telemetry":                      core,
+		root + "/integration/postgres":           {redis},
+		root + "/integration/pubsub":             {redis, bun},
+		root + "/integration/pubsub/redis":       {bun},
+		root + "/integration/redis":              {bun},
+		root + "/integration/scheduler":          {redis, bun, root + "/scheduler/store/postgres", root + "/integration/postgres"},
+		root + "/integration/scheduler/postgres": {redis},
 	}
 	args := []string{"list", "-mod=readonly", "-f", `{{.ImportPath}} {{join .Deps " "}}`}
 	for pkg := range forbidden {
@@ -42,9 +42,6 @@ func TestIntegrationDependencyBoundaries(t *testing.T) {
 		}
 		pkg := fields[0]
 		for _, dep := range fields[1:] {
-			if dep == root && pkg == root+"/reminder" {
-				t.Errorf("%s imports Mesa", pkg)
-			}
 			for _, prefix := range forbidden[pkg] {
 				if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
 					t.Errorf("%s depends on %s", pkg, dep)

@@ -7,6 +7,9 @@ require (
 	github.com/Jinchenyuan/wego/pubsub/observe v0.1.0
 	github.com/Jinchenyuan/wego/pubsub/stream/redis v0.1.0
 	github.com/Jinchenyuan/wego/rpc v0.1.0
+	github.com/Jinchenyuan/wego/scheduler v0.1.0
+	github.com/Jinchenyuan/wego/scheduler/observe v0.1.0
+	github.com/Jinchenyuan/wego/scheduler/store/postgres v0.1.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/redis/go-redis/v9 v9.18.0
 	github.com/uptrace/bun v1.2.18
@@ -89,3 +92,9 @@ replace github.com/Jinchenyuan/wego/pubsub => ./pubsub
 replace github.com/Jinchenyuan/wego/pubsub/observe => ./pubsub/observe
 
 replace github.com/Jinchenyuan/wego/pubsub/stream/redis => ./pubsub/stream/redis
+
+replace github.com/Jinchenyuan/wego/scheduler => ./scheduler
+
+replace github.com/Jinchenyuan/wego/scheduler/observe => ./scheduler/observe
+
+replace github.com/Jinchenyuan/wego/scheduler/store/postgres => ./scheduler/store/postgres

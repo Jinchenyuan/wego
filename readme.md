@@ -3,7 +3,14 @@
 Wego is a Go microservices framework for mobile apps and small game backends.
 Its native **Wego RPC** transport multiplexes concurrent calls over TCP.
 Mesa manages service discovery, HTTP endpoints and shared resources.
-PostgreSQL, Redis and Reminder are [optional integrations](docs/guides/components.md).
+PostgreSQL and Redis are [optional integrations](docs/guides/components.md).
+[Wego Scheduler](scheduler/README.md) runs one-shot tasks with bounded
+concurrency, lease renewal and retries. Choose an in-memory or custom store,
+or use [PostgreSQL](scheduler/store/postgres/README.md) to persist tasks across processes.
+[Register Scheduler with Mesa](docs/guides/scheduler.md) to run workers or
+producer-only services with shared resources and readiness checks.
+[Scheduler observability](scheduler/observe/README.md) adds Prometheus
+metrics, linked OpenTelemetry traces and structured logs.
 [Pub/Sub](pubsub/README.md) supports in-memory messaging,
 [Redis Streams](pubsub/stream/redis/README.md) and custom backends.
 [Register Pub/Sub with Mesa](docs/guides/pubsub.md#mesa-integration) to share Redis, expose metrics and monitor consumer readiness.
@@ -16,6 +23,14 @@ and its example contracts from the main branch.
 
 ```sh
 go get github.com/Jinchenyuan/wego@main
+```
+
+For standalone task scheduling, install [Wego Scheduler](scheduler/README.md#install).
+The core includes the memory store. Add PostgreSQL persistence or
+observability as needed.
+
+```sh
+go get github.com/Jinchenyuan/wego/scheduler@v0.1.0
 ```
 
 For standalone messaging, install [Wego Pub/Sub](pubsub/README.md#install).

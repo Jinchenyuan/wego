@@ -9,34 +9,36 @@ import (
 	"github.com/Jinchenyuan/wego"
 	"github.com/Jinchenyuan/wego/integration/postgres"
 	"github.com/Jinchenyuan/wego/integration/redis"
-	mesareminder "github.com/Jinchenyuan/wego/integration/reminder"
-	"github.com/Jinchenyuan/wego/reminder"
 	"github.com/Jinchenyuan/wego/telemetry"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/uptrace/bun"
 )
 
+type testComponent string
+
+func (c testComponent) Name() string              { return string(c) }
+func (testComponent) Start(context.Context) error { return nil }
+
 func TestComponentValidation(t *testing.T) {
-	var notifier reminder.NotifierFunc
+	missing := errors.New("missing PostgreSQL resource")
 	opts := []wego.Options{
-		mesareminder.WithConfig(mesareminder.Config{Notifier: notifier, DispatchConcurrency: -1, Options: []reminder.Option{nil}}),
+		wego.WithComponentFactory(wego.ComponentFactory{
+			Validate: func(has func(string) bool) error {
+				if !has(postgres.ResourceName) {
+					return missing
+				}
+				return nil
+			},
+			New: func(*wego.Mesa) (wego.Component, error) {
+				t.Fatal("factory ran despite failed validation")
+				return nil, nil
+			},
+		}),
 		postgres.WithDSN("postgres://localhost/test"), postgres.WithDSN(""),
 	}
 	m, err := wego.New(opts...)
-	if m != nil {
-		t.Fatal("created invalid runtime")
-	}
-	for _, e := range []error{wego.ValidateOptions(opts...), err} {
-		for _, want := range []error{mesareminder.ErrDBNotConfigured, mesareminder.ErrNotifierNotConfigured} {
-			if !errors.Is(e, want) {
-				t.Fatalf("missing %v in %v", want, e)
-			}
-		}
-		for _, field := range []string{"components.reminder.dispatch_concurrency", "components.reminder.options"} {
-			if !strings.Contains(e.Error(), field) {
-				t.Fatalf("missing %s in %v", field, e)
-			}
-		}
+	if m != nil || !errors.Is(err, missing) || !errors.Is(wego.ValidateOptions(opts...), missing) {
+		t.Fatalf("expected disabled PostgreSQL resource, got %v, %v", m, err)
 	}
 }
 
@@ -68,10 +70,18 @@ func TestComponentAssembly(t *testing.T) {
 			return wego.Resource{Value: value}, nil
 		}})
 	}
-	notify := reminder.NotifierFunc(func(context.Context, *reminder.Reminder) error { return nil })
+	component := func(name string) wego.Options {
+		return wego.WithComponentFactory(wego.ComponentFactory{
+			New: func(m *wego.Mesa) (wego.Component, error) {
+				if postgres.MustDB(m) != db || redis.MustClient(m) != client {
+					t.Fatal("resources unavailable during assembly")
+				}
+				return testComponent(name), nil
+			},
+		})
+	}
 	m, err := wego.New(
-		mesareminder.WithConfig(mesareminder.Config{Notifier: notify}),
-		mesareminder.WithConfig(mesareminder.Config{Notifier: notify, Options: []reminder.Option{reminder.WithName("jobs")}}),
+		component("events"), component("jobs"),
 		borrow(redis.ResourceName, client), borrow(postgres.ResourceName, db),
 	)
 	if err != nil {
@@ -81,11 +91,10 @@ func TestComponentAssembly(t *testing.T) {
 	if redis.MustClient(m) != client || postgres.MustDB(m) != db || len(m.Components()) != 2 {
 		t.Fatal("unexpected resource or component registration")
 	}
-	if svc, ok := mesareminder.Get(m); !ok || svc != mesareminder.MustGet(m) || svc.Name() != "reminder" {
-		t.Fatal("missing default reminder")
-	}
-	if mesareminder.MustGet(m, "jobs").Name() != "jobs" {
-		t.Fatal("custom component names ignored")
+	for _, name := range []string{"events", "jobs"} {
+		if svc, ok := wego.GetComponentAs[testComponent](m, name); !ok || svc.Name() != name {
+			t.Fatalf("missing component %s", name)
+		}
 	}
 	if err := m.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)

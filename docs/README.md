@@ -11,7 +11,10 @@ in the guides assume the repository root unless a command changes directories.
 | Choose routing, codecs and interceptors | [RPC reference](../rpc/README.md) |
 | Serve HTTP or TCP and deploy the HTTP example | [Authentication, servers and deployment](guides/http.md) |
 | Register components | [Component registry and optional integrations](guides/components.md) |
-| Schedule persistent reminders | [PostgreSQL Reminder](guides/reminder.md) |
+| Manage one-shot tasks in memory or with a custom store | [Wego Scheduler](../scheduler/README.md) |
+| Share persistent tasks across workers | [PostgreSQL Scheduler store](../scheduler/store/postgres/README.md) |
+| Register workers and producers with Mesa | [Scheduler integration](guides/scheduler.md) |
+| Measure task latency and verify crash recovery | [Scheduler benchmarks and recovery drills](../benchmarks/scheduler/README.md) |
 | Publish and consume messages | [Standalone Pub/Sub and Mesa integration](guides/pubsub.md) |
 | Start local dependencies | [Docker Compose and Apple container](../deploy/README.md) |
 | Measure RPC performance | [Benchmark commands](../benchmarks/rpc/README.md) |
