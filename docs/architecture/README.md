@@ -69,38 +69,70 @@ logger only after setup succeeds. If setup fails, Mesa releases the resources
 it acquired in reverse order. Calling `Shutdown` before `Run` also releases
 these resources without stopping servers or components that never started.
 
-`Run` starts servers first, followed by components. On startup failure or
-shutdown, Mesa calls `Stop` in reverse order on successfully started items
-that implement it. A failing `Start` must clean up its own partial work.
-The default HTTP server drains active requests before Mesa releases shared
-clients. When the shutdown deadline expires, Mesa closes the built-in HTTP
-and RPC listeners and interrupts remaining connections.
+### Startup and shutdown
 
-Concurrent calls to `Shutdown` share one cleanup operation. A waiting caller
-can time out independently. `Run` reports both startup and rollback errors,
-while subsequent calls to `Shutdown` return the cleanup result.
+`Run` starts servers first, followed by components. A Mesa instance runs
+once. Registration closes as soon as startup begins. If startup fails,
+Mesa rolls back successful starts. A failing `Start` must clean up its own
+partial work. If shutdown interrupts startup, Mesa cancels the startup
+context and waits for the active `Start` to return before rollback.
 
-When the default HTTP server is enabled with `WithHttpPort`, it exposes `GET /livez` and `GET /readyz`. The same status is available through `mesa.Liveness()` and `mesa.Readiness(ctx)`.
-
-The `rpc` readiness check covers every service on the shared listener.
-With etcd it verifies the stored values and lease ownership. Client-only
-instances have no registration check. Liveness is independent of registration.
-
-Components implementing `CheckReady(context.Context) error` contribute
-`component.<name>` checks while Mesa is running. A terminal Messaging failure
-makes readiness fail immediately, including while accepted deliveries drain.
-HTTP, RPC and unrelated components remain active. On a shutdown deadline,
-Mesa signals cancellation to components supporting both Stop and Wait. It
-stays in `StateStopping` until their cleanup completes and then releases
-shared resources. A later Shutdown call can wait for completion.
+`Run` handles SIGINT, SIGTERM and SIGHUP. Canceling its parent context or
+calling `Shutdown(ctx)` also initiates shutdown. The grace period defaults
+to **30 seconds** for all stops combined, including startup rollback.
+Set it with `wego.WithShutdownTimeout(d)` or `wego.Config.ShutdownTimeout`.
+Zero selects the default. Negative values fail configuration validation.
+A shorter deadline or cancellation on the initiating `Shutdown` context
+ends the grace period early.
 
 ```go
-mesa, err := wego.New(wego.WithHttpPort(8080))
+mesa, err := wego.New(
+    wego.WithHttpPort(8080),
+    wego.WithShutdownTimeout(20*time.Second),
+)
 if err != nil {
-	return err
+    return err
 }
-
-ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-defer stop()
-return mesa.Run(ctx)
+return mesa.Run(context.Background())
 ```
+
+1. Mesa enters `StateStopping`, cancels the run context and stops admitting
+   new HTTP requests. It calls `Stop` once per successfully started item
+   that implements it, in reverse startup order.
+2. When the grace period ends, Mesa signals every remaining stopper with
+   the canceled context. These calls can overlap. Built-in HTTP and RPC
+   interrupt outstanding connections. Workers receive cancellation.
+3. Mesa waits for outstanding stops, [asynchronous component cleanup](../guides/components.md#custom-resources-and-components)
+   and active HTTP and RPC handlers. It then closes shared resources in
+   reverse acquisition order and enters `StateStopped`.
+
+The initiating `Shutdown` can return a context error while cleanup continues.
+Call `Shutdown` again with a fresh context to wait for the final result.
+Concurrent waiters can time out independently. `Run` waits for cleanup and
+reports any startup error together with the shutdown errors. Use
+`errors.Is` to check for individual causes. A handler or cleanup callback
+that ignores cancellation can delay `Run` indefinitely. Allow time for
+cleanup when setting your process termination deadline.
+
+### Health checks
+
+The default HTTP server provides `GET /livez` and `GET /readyz`. Applications
+can also call `mesa.Liveness()` and `mesa.Readiness(ctx)`.
+
+| State | Liveness | Readiness |
+| --- | --- | --- |
+| New or starting | Healthy | Unavailable |
+| Running | Healthy | Healthy when all checks pass |
+| Stopping or stopped | Unavailable | Unavailable |
+
+The `rpc` readiness check covers every service on the shared listener.
+With etcd it verifies stored values and lease ownership. Client-only
+instances have no registration check. Resource and registration failures
+use public messages that omit driver details. A check in progress can
+overlap shutdown. Readiness rechecks the state before reporting success
+and skips further probes once it observes shutdown.
+
+Components implementing `CheckReady(context.Context) error` contribute
+`component.<name>` checks while Mesa is running. A terminal Messaging or
+Scheduler failure makes readiness fail while other components, HTTP and
+RPC remain active. The application controls any restart policy.

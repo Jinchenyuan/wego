@@ -91,8 +91,19 @@ before Mesa closes shared resources.
 
 Implement `CheckReady(context.Context) error` to publish a component check on
 `/readyz`. Only return public error messages. Probes can run concurrently
-with shutdown. For components that keep draining after a stop deadline,
-implement `Wait(context.Context) error` and return the stop context error
-when cleanup is still pending. Mesa waits for them before releasing clients.
+with shutdown.
+
+The [shutdown grace period](../architecture/README.md#startup-and-shutdown)
+is shared across all components and servers. Always signal workers to stop,
+even when `Stop` receives an already canceled context. Once the deadline
+expires, other stop callbacks may run concurrently.
+
+- If `Stop` is the only cleanup method, finish using shared resources before
+  returning. Mesa keeps those resources alive until the callback returns.
+- For asynchronous cleanup, implement `Wait(context.Context) error` and
+  return `ctx.Err()` from `Stop` when cleanup remains pending at cancellation.
+  Mesa then calls `Wait` with cancellation removed and waits for it to finish.
+  This contract also applies to custom servers.
+
 Factories may register owned cleanup with `m.OnCleanup` during assembly.
 This also covers construction rollback and shutdown before Run.

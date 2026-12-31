@@ -6,9 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/Jinchenyuan/wego"
@@ -23,16 +21,19 @@ func main() {
 		log.Fatal(err)
 	}
 
-	mesa, err := wego.New(wego.WithHTTPConfig(wego.HTTPConfig{
-		Port:              port,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-		MaxBodyBytes:      1 << 20,
-		RequestTimeout:    10 * time.Second,
-	}))
+	mesa, err := wego.New(
+		wego.WithShutdownTimeout(30*time.Second),
+		wego.WithHTTPConfig(wego.HTTPConfig{
+			Port:              port,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    1 << 20,
+			MaxBodyBytes:      1 << 20,
+			RequestTimeout:    10 * time.Second,
+		}),
+	)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -45,9 +46,8 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"message": "hello from Wego"})
 	})
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := mesa.Run(ctx); err != nil {
+	// Mesa handles termination signals and waits for cleanup before returning.
+	if err := mesa.Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
