@@ -423,3 +423,71 @@ func TestPublishRetainedRedisArguments(t *testing.T) {
 		}
 	}
 }
+
+// The optimized XADD must remain a StringCmd, keep the original context,
+// and detach even on a failed write if the client hook keeps the command.
+func TestPublishCommandHook(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "trace")
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0", MaxRetries: -1})
+	defer client.Close()
+	var held *redis.StringCmd
+	client.AddHook(faultHook{process: func(redis.ProcessHook) redis.ProcessHook {
+		return func(call context.Context, cmd redis.Cmder) error {
+			if call.Value(key{}) != "trace" || cmd.Name() != "xadd" {
+				t.Errorf("unexpected publish context or command %q", cmd.Name())
+			}
+			held = cmd.(*redis.StringCmd)
+			return context.DeadlineExceeded
+		}
+	}})
+	s, err := New(client)
+	check(t, err, nil)
+	svc, err := messaging.New(messaging.WithStream(s))
+	check(t, err, nil)
+	msg := event("one")
+	id, err := svc.Publish(ctx, " Orders ", msg)
+	check(t, err, context.DeadlineExceeded)
+	if held == nil || id != "" {
+		t.Fatalf("hook called=%t, returned id=%q", held != nil, id)
+	}
+	msg.Data[0] = 0
+	msg.Headers["名字"] = "modified"
+	want := []any{"xadd", s.key("orders"), "*", "id", "one", "key", "same", "type", "created",
+		"data", event("one").Data, "headers", []byte(`{"名字":"张三"}`), "published"}
+	args := held.Args()
+	if len(args) != len(want)+1 || !reflect.DeepEqual(args[:len(want)], want) {
+		t.Fatalf("unexpected XADD arguments: %v", args)
+	}
+	if ns, ok := args[len(want)].(int64); !ok || ns <= 0 {
+		t.Fatal("invalid publish timestamp")
+	}
+}
+
+func TestEmptyHeaderRoundTrip(t *testing.T) {
+	s := testStream(t)
+	ctx := t.Context()
+	c := open(t, s, "g")
+	for _, headers := range []map[string]string{nil, {}} {
+		msg := event("one")
+		msg.Headers = headers
+		_, err := s.Publish(ctx, "orders", msg)
+		check(t, err, nil)
+		for attempt := 1; attempt <= 2; attempt++ {
+			batch, err := c.Receive(ctx, 1)
+			check(t, err, nil)
+			m := batch[0]
+			if m.Delivery.Attempt != attempt || !reflect.DeepEqual(m.Delivery.Headers, headers) {
+				t.Fatalf("attempt %d: headers %#v, want %#v", m.Delivery.Attempt, m.Delivery.Headers, headers)
+			}
+			if attempt == 1 {
+				if m.Delivery.Headers != nil {
+					m.Delivery.Headers["modified"] = "true"
+				}
+				check(t, m.Ack.Retry(ctx, 0), nil)
+			} else {
+				check(t, m.Ack.Ack(ctx), nil)
+			}
+		}
+	}
+}

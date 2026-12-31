@@ -49,7 +49,16 @@ func decodeFields(entry string, cfg messaging.ConsumerConfig, attempt int, value
 		EntryID: entry, Topic: cfg.Topic, Group: cfg.Group, Consumer: cfg.Consumer,
 		Attempt: attempt, PublishedAt: time.Unix(0, ns).UTC(),
 	}
-	if (headers != "null" && json.Unmarshal([]byte(headers), &d.Headers) != nil) || d.Validate() != nil {
+	switch headers {
+	case "null":
+	case "{}":
+		d.Headers = make(map[string]string)
+	default:
+		if json.Unmarshal([]byte(headers), &d.Headers) != nil {
+			return messaging.Delivery{}, fmt.Errorf("%w: invalid message in Redis entry %s", messaging.ErrInvalidDelivery, entry)
+		}
+	}
+	if d.Validate() != nil {
 		return messaging.Delivery{}, fmt.Errorf("%w: invalid message in Redis entry %s", messaging.ErrInvalidDelivery, entry)
 	}
 	return d, nil

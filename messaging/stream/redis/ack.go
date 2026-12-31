@@ -83,9 +83,10 @@ func (c *consumer) ack(ctx context.Context, r *receipt) error {
 	i := b.n
 	b.items[i] = r
 	b.n++
-	// Keep I/O overlapped at moderate concurrency. Grow the batch size
-	// as the number of commands already in flight rises.
-	if last || b.n >= min(maxAcks, 4*q.active*q.active) {
+	// While one command is in flight, overlap the next eight acks.
+	// With two or more in flight, let the batch fill. The end of a
+	// read and command completion still flush partial batches.
+	if last || b.n == maxAcks || q.active == 1 && b.n >= 8 {
 		q.dispatch()
 	}
 	q.mu.Unlock()
@@ -94,15 +95,10 @@ func (c *consumer) ack(ctx context.Context, r *receipt) error {
 		select {
 		case <-b.start:
 		case <-ctx.Done():
+			q.flush(b)
 		case <-c.life.Done():
+			q.flush(b)
 		}
-		// On cancellation detach the batch even if the previous I/O is
-		// stalled. Once sent, wait for Redis to determine the result.
-		q.mu.Lock()
-		if q.pending == b {
-			q.dispatch()
-		}
-		q.mu.Unlock()
 		b.execute(ctx, c)
 		q.complete()
 		close(b.done)
@@ -116,6 +112,16 @@ func (c *consumer) ack(ctx context.Context, r *receipt) error {
 		return messaging.ErrStaleDelivery
 	}
 	return nil
+}
+
+// Cancellation can win the select even after dispatch. Detach only the
+// caller's own batch, never a newer one that has taken its place.
+func (q *ackQueue) flush(b *ackBatch) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.pending == b {
+		q.dispatch()
+	}
 }
 
 func (b *ackBatch) execute(ctx context.Context, c *consumer) {

@@ -165,23 +165,32 @@ func (s *Stream) publish(ctx context.Context, topic string, msg messaging.Messag
 		}
 	}
 	var headers any = "null"
-	if msg.Headers != nil {
+	if len(msg.Headers) > 0 {
 		encoded, err := json.Marshal(msg.Headers)
 		if err != nil {
 			return "", err
 		}
 		headers = encoded
+	} else if msg.Headers != nil {
+		headers = "{}"
 	}
 	// XAdd keeps the byte slice in its arguments. Hooks and custom
 	// clients may retain the command even when the write fails.
 	if borrowed {
 		msg.Data = slices.Clone(msg.Data)
 	}
-	err := s.client.XAdd(ctx, &redis.XAddArgs{
-		Stream: s.key(topic),
-		Values: []any{"id", msg.MessageID, "key", msg.Key, "type", msg.Type, "data", msg.Data,
-			"headers", headers, "published", time.Now().UnixNano()},
-	}).Err()
+	key := s.key(topic)
+	args := []any{"xadd", key, "*", "id", msg.MessageID, "key", msg.Key, "type", msg.Type,
+		"data", msg.Data, "headers", headers, "published", time.Now().UnixNano()}
+	var err error
+	switch s.client.(type) {
+	case *redis.Client, *redis.ClusterClient, *redis.Ring:
+		// Build the fixed command once. Process still runs the client's hooks.
+		err = s.client.Process(ctx, redis.NewStringCmd(ctx, args...))
+	default:
+		// Decorators can override XAdd independently of Process.
+		err = s.client.XAdd(ctx, &redis.XAddArgs{Stream: key, Values: args[3:]}).Err()
+	}
 	if err != nil {
 		return "", err
 	}

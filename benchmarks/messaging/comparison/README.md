@@ -15,6 +15,10 @@ See [reproduction instructions](#payload-lifetime-experiments).
 The [Memory reuse report](reuse/REPORT.md) covers mixed batches, the
 idle cache and internal allocations. See [reproduction instructions](#memory-reuse-experiments).
 
+The [Redis M2 measurements](redis-m2/REPORT.md) use a fresh baseline and
+candidate in the same Redis container. Replay the paired windows with
+`python3 -B redis_m2.py redis-m2/results.csv` from this directory.
+
 ## Findings from the initial comparison
 
 - At 128 B Wego Memory processed 1.17–1.64 times the GoChannel rate over

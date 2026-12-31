@@ -365,7 +365,7 @@ func main() {
 	case "pressure":
 		require(c.Size == 262144 && c.Backend == "wego-memory", "alternating buffer sizes")
 	case "headers":
-		require(c.Backend == "wego-memory", "headers and middleware workload")
+		require(c.Backend == "wego-memory" || c.Backend == "wego-redis", "headers and middleware workload")
 	case "mixed":
 		require(c.Size == 65536 && c.Backend == "wego-memory", "mixed-size memory workload")
 	case "compare", "clone":

@@ -285,3 +285,26 @@ func TestLastAckFlushesPartialBatch(t *testing.T) {
 	}
 	c.acks.complete()
 }
+
+// The previous batch can be canceled just as a newer batch starts to
+// accumulate. Its leader must not dispatch the newer batch prematurely.
+func TestAckFlushOnlyCurrentBatch(t *testing.T) {
+	old := &ackBatch{start: make(chan struct{})}
+	next := &ackBatch{start: make(chan struct{})}
+	q := ackQueue{pending: old, ctx: t.Context()}
+	q.dispatch()
+	q.pending = next
+	q.flush(old)
+	if q.pending != next || q.active != 1 {
+		t.Fatal("late cancellation flushed another batch")
+	}
+	q.flush(next)
+	if q.pending != nil || q.active != 2 {
+		t.Fatal("canceled batch was left waiting for previous I/O")
+	}
+	q.complete()
+	q.complete()
+	if q.active != 0 || q.ctx != nil {
+		t.Fatal("queue did not drain")
+	}
+}
