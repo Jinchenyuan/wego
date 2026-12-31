@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego"
+	"github.com/Jinchenyuan/wego/middleware"
 	"github.com/Jinchenyuan/wego/transport"
 	httptransport "github.com/Jinchenyuan/wego/transport/http"
 	"github.com/gin-gonic/gin"
@@ -24,14 +25,15 @@ func main() {
 	mesa, err := wego.New(
 		wego.WithShutdownTimeout(30*time.Second),
 		wego.WithHTTPConfig(wego.HTTPConfig{
-			Port:              port,
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      30 * time.Second,
-			IdleTimeout:       60 * time.Second,
-			MaxHeaderBytes:    1 << 20,
-			MaxBodyBytes:      1 << 20,
-			RequestTimeout:    10 * time.Second,
+			Port:                  port,
+			MaxConcurrentRequests: 256,
+			ReadHeaderTimeout:     5 * time.Second,
+			ReadTimeout:           15 * time.Second,
+			WriteTimeout:          30 * time.Second,
+			IdleTimeout:           60 * time.Second,
+			MaxHeaderBytes:        1 << 20,
+			MaxBodyBytes:          1 << 20,
+			RequestTimeout:        10 * time.Second,
 		}),
 	)
 	if err != nil {
@@ -42,7 +44,8 @@ func main() {
 	if !ok {
 		log.Fatal("HTTP server is not configured")
 	}
-	server.GetEngine().GET("/hello", func(c *gin.Context) {
+	api := server.GetEngine().Group("/", middleware.SecurityHeaders(), middleware.RateLimit(100, 20))
+	api.GET("/hello", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "hello from Wego"})
 	})
 

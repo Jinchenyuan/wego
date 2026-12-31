@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego/logger"
+	"github.com/Jinchenyuan/wego/middleware"
 	"github.com/Jinchenyuan/wego/telemetry"
 	"github.com/Jinchenyuan/wego/transport"
 	"github.com/gin-gonic/gin"
@@ -137,6 +139,36 @@ func TestHTTPStartValidationAndRetry(t *testing.T) {
 	for range 2 {
 		if err := s.Stop(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestRejectionMetrics(t *testing.T) {
+	metrics := telemetry.NewRegistry()
+	s := NewHTTPServer(WithTelemetry(nil, metrics), WithAccessLog(true, 0, 0), WithMaxBodyBytes(2), WithRequestTimeout(10*time.Millisecond))
+	api := s.GetEngine().Group("/api")
+	ok := func(c *gin.Context) { c.Status(204) }
+	api.POST("/auth", middleware.Authenticate(nil), ok)
+	api.POST("/rate", middleware.RateLimit(1, 1), ok)
+	api.POST("/size", ok)
+	api.POST("/timeout", func(c *gin.Context) { <-c.Request.Context().Done() })
+	for _, tc := range []struct {
+		path, body string
+		code       int
+	}{
+		{"auth", "", 401}, {"rate", "", 204}, {"rate", "", 429}, {"size", "abc", 413}, {"timeout", "", 504},
+	} {
+		w := httptest.NewRecorder()
+		path := "/api/" + tc.path
+		s.Handler.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(tc.body)))
+		if w.Code != tc.code || w.Header().Get("X-Request-ID") == "" {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		scrape := httptest.NewRecorder()
+		metrics.Handler().ServeHTTP(scrape, httptest.NewRequest("GET", "/metrics", nil))
+		want := fmt.Sprintf(`wego_http_server_requests_total{method="POST",route="%s",status="%d"} 1`, path, w.Code)
+		if !strings.Contains(scrape.Body.String(), want) {
+			t.Fatal(want, scrape.Body)
 		}
 	}
 }

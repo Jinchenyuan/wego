@@ -9,6 +9,7 @@ The RPC examples open temporary loopback listeners and stop them on exit.
 | [Orders](remote/orders_test.go) | `go test -v -count=1 -run '^TestOrdersThroughMesa$' ./examples/remote` | A provider and a caller share in-memory discovery |
 | [Orders and Shipping](remote/mesa_rpc_test.go) | `go test -v -count=1 -run '^TestMesaMultipleServices$' ./examples/remote` | Two contracts share one listener |
 | [HTTP](http-server/main.go) | `go run ./examples/http-server` | Open `http://localhost:8080/hello` and `/readyz` |
+| [TCP](tcp-server/main.go) | `go run ./examples/tcp-server` | Connect with `nc 127.0.0.1 9000` and send a line to see it echoed |
 | [PostgreSQL](postgres/README.md) | `go run ./examples/postgres` | Create the example table first. Each run inserts and updates one row |
 | [Scheduler](../docs/guides/scheduler.md) | `go run ./examples/scheduler memory` | Schedule and complete a task in Mesa, or use separate PostgreSQL producers and workers |
 
