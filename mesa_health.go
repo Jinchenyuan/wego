@@ -34,10 +34,25 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 	components := m.components
 	m.runtimeMu.RUnlock()
 	status := HealthStatus{OK: state == StateRunning, State: state, Checks: map[string]HealthCheck{}}
-	check := func(name string, err error) {
+	// A slow probe can span the transition to shutdown. Avoid starting
+	// another dependency check after observing that transition.
+	stopping := func() bool {
+		status.State = m.State()
+		if status.State == StateStopping || status.State == StateStopped {
+			status.OK = false
+			return true
+		}
+		return false
+	}
+	check := func(name string, err error, publicFailure string) {
 		item := HealthCheck{OK: err == nil}
 		if err != nil {
-			item.Error = err.Error()
+			// ReadyComponent explicitly promises a public error. Driver and
+			// registry errors can include private connection details.
+			item.Error = publicFailure
+			if item.Error == "" {
+				item.Error = err.Error()
+			}
 			status.OK = false
 		}
 		status.Checks[name] = item
@@ -45,12 +60,18 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 	// Handles are immutable after initialization. Shutdown detaches the map.
 	for _, f := range m.opts.resources {
 		if probe := handles[f.Name].Check; probe != nil {
-			check(f.Name, probe(checkCtx))
+			if stopping() {
+				return status
+			}
+			check(f.Name, probe(checkCtx), "resource unavailable")
 		}
 	}
 	if etcdCtl != nil {
+		if stopping() {
+			return status
+		}
 		_, err := etcdCtl.Get(checkCtx, "__wego_health__")
-		check("etcd", err)
+		check("etcd", err, "etcd unavailable")
 	}
 	rpcCount := 0
 	for _, srv := range m.servers {
@@ -63,18 +84,23 @@ func (m *Mesa) Readiness(ctx context.Context) HealthStatus {
 			if rpcCount > 1 {
 				key = fmt.Sprintf("rpc.%d", rpcCount)
 			}
-			check(key, s.CheckRegistration(checkCtx))
+			if stopping() {
+				return status
+			}
+			check(key, s.CheckRegistration(checkCtx), "RPC registration unavailable")
 		}
 	}
 	if state == StateRunning {
 		for _, c := range components {
 			if probe, ok := c.(ReadyComponent); ok {
-				check("component."+normalizeComponentName(c.Name()), probe.CheckReady(checkCtx))
+				if stopping() {
+					return status
+				}
+				check("component."+normalizeComponentName(c.Name()), probe.CheckReady(checkCtx), "")
 			}
 		}
-		// A slow probe can span the transition to shutdown.
-		status.State = m.State()
-		status.OK = status.OK && status.State == StateRunning
 	}
+	status.State = m.State()
+	status.OK = status.OK && status.State == StateRunning
 	return status
 }

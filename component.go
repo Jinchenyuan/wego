@@ -57,12 +57,13 @@ func MustGetComponentAs[T any](m *Mesa, name string) T {
 }
 
 func (m *Mesa) RegisterComponent(items ...Component) error {
-	m.runtimeMu.Lock()
-	defer m.runtimeMu.Unlock()
-	if m.state != "" && m.state != StateNew {
+	if state := m.State(); state != "" && state != StateNew {
 		return ErrRuntimeStarted
 	}
-	for _, c := range items {
+	// Name may consult Mesa. Resolve names without holding the lifecycle lock,
+	// then recheck the registration boundary before publishing the batch.
+	names := make([]string, len(items))
+	for i, c := range items {
 		if rpc.IsNil(c) {
 			return errors.New("component is nil")
 		}
@@ -70,6 +71,15 @@ func (m *Mesa) RegisterComponent(items ...Component) error {
 		if name == "" {
 			return errors.New("component name is empty")
 		}
+		names[i] = name
+	}
+	m.runtimeMu.Lock()
+	defer m.runtimeMu.Unlock()
+	if m.state != "" && m.state != StateNew {
+		return ErrRuntimeStarted
+	}
+	for i, c := range items {
+		name := names[i]
 		if _, ok := m.componentIndex[name]; ok {
 			return fmt.Errorf("%w: %s", ErrComponentExists, name)
 		}

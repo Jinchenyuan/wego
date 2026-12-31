@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,10 +163,17 @@ func TestMesaNativeStopDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	entered, canceled := make(chan struct{}), make(chan struct{})
+	release, closed := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	if err := m.OnCleanup(func() error { close(closed); return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.RegisterRPC("svc", rpc.NewMethod("wait", codec.JSON, func(ctx context.Context, v *int) (*int, error) {
 		close(entered)
 		<-ctx.Done()
 		close(canceled)
+		<-release
 		return nil, ctx.Err()
 	})); err != nil {
 		t.Fatal(err)
@@ -207,6 +215,15 @@ func TestMesaNativeStopDeadline(t *testing.T) {
 	if err := <-call; err == nil {
 		t.Fatal("active call did not fail")
 	}
+	select {
+	case <-closed:
+		t.Fatal("resources released before RPC handler exited")
+	case <-time.After(20 * time.Millisecond):
+	}
+	if m.State() != StateStopping {
+		t.Fatal(m.State())
+	}
+	unblock()
 	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}

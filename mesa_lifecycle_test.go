@@ -277,3 +277,41 @@ func TestReadinessOverlapsShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type namingComponent struct {
+	*testComponent
+	name func() string
+}
+
+func (c namingComponent) Name() string { return c.name() }
+
+func TestRegistrationDuringShutdown(t *testing.T) {
+	m, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	c := namingComponent{&testComponent{}, func() string {
+		close(entered)
+		<-release
+		return "late"
+	}}
+	result := make(chan error, 1)
+	go func() { result <- m.RegisterComponent(c) }()
+	<-entered
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- m.Shutdown(t.Context()) }()
+	select {
+	case err := <-shutdown:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Name held lifecycle lock")
+	}
+	release <- struct{}{}
+	if err := <-result; !errors.Is(err, ErrRuntimeStarted) || len(m.Components()) != 0 {
+		t.Fatal("registration crossed shutdown", err)
+	}
+}

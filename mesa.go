@@ -24,6 +24,7 @@ type Mesa struct {
 	runtimeMu      sync.RWMutex
 	state          RuntimeState
 	httpServer     *httptransport.Server
+	httpHandlers   sync.WaitGroup
 	startup        sync.WaitGroup // incremented under runtimeMu before publishing StateStarting
 	started        []stopper
 	resources      []cleanup
@@ -72,8 +73,7 @@ func (m *Mesa) initialize() error {
 }
 
 func (m *Mesa) GetServerByType(typ transport.NetType) transport.Server {
-	m.runtimeMu.RLock()
-	defer m.runtimeMu.RUnlock()
+	// The server list is immutable after assembly. GetType can call back into Mesa.
 	for _, s := range m.servers {
 		if s.GetType() == typ {
 			return s

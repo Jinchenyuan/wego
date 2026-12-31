@@ -41,6 +41,7 @@ func TestMesaHTTPDrain(t *testing.T) {
 					c.Status(http.StatusNoContent)
 				case <-c.Request.Context().Done():
 					close(canceled)
+					<-release
 				}
 			})
 			run := runMesa(t, m)
@@ -99,20 +100,13 @@ func TestMesaHTTPDrain(t *testing.T) {
 				}
 				unblock()
 			}
-			for _, done := range []<-chan error{result, run} {
-				select {
-				case err := <-done:
-					if !errors.Is(err, want) {
-						t.Fatalf("got %v, want %v", err, want)
-					}
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				}
-			}
 			select {
-			case <-closed:
-			default:
-				t.Fatal("resource was not closed")
+			case err := <-result:
+				if !errors.Is(err, want) {
+					t.Fatalf("Shutdown: got %v, want %v", err, want)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
 			}
 			if mode == "deadline" {
 				select {
@@ -120,6 +114,28 @@ func TestMesaHTTPDrain(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal("request survived shutdown deadline")
 				}
+				select {
+				case <-closed:
+					t.Fatal("resources released before HTTP handler exited")
+				case <-time.After(20 * time.Millisecond):
+				}
+				if m.State() != StateStopping {
+					t.Fatal(m.State())
+				}
+				unblock()
+			}
+			select {
+			case err := <-run:
+				if !errors.Is(err, want) {
+					t.Fatalf("Run: got %v, want %v", err, want)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			select {
+			case <-closed:
+			default:
+				t.Fatal("resource was not closed")
 			}
 			if err := <-request; mode == "complete" && err != nil {
 				t.Fatal(err)

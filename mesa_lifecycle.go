@@ -180,6 +180,7 @@ func (m *Mesa) finishShutdown(ctx context.Context) {
 	for _, stopped := range pending {
 		result = errors.Join(result, <-stopped)
 	}
+	m.httpHandlers.Wait()
 	result = errors.Join(result, m.releaseResources(ctx))
 	if err := ctx.Err(); err != nil && !errors.Is(result, err) {
 		result = errors.Join(result, err)

@@ -157,3 +157,39 @@ func TestResourceLifetime(t *testing.T) {
 		t.Fatalf("after shutdown: %v", stopped)
 	}
 }
+
+func TestReadinessDuringForcedStop(t *testing.T) {
+	calls := 0
+	m, err := New(WithResource(ResourceFactory{Name: "db", Open: func(*telemetry.Runtime, *telemetry.Registry) (Resource, error) {
+		return Resource{Value: 1, Check: func(context.Context) error {
+			calls++
+			return errors.New("private connection details")
+		}}, nil
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	defer close(release)
+	if err := m.RegisterComponent(&shutdownProbe{"worker", func(context.Context) error { <-release; return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	done := runMesa(t, m)
+	status := m.Readiness(t.Context())
+	if status.OK || status.Checks["db"].Error != "resource unavailable" || !m.Liveness().OK {
+		t.Fatal(status)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.Shutdown(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	status = m.Readiness(t.Context())
+	if status.State != StateStopping || status.OK || m.Liveness().OK || calls != 1 || len(status.Checks) != 0 {
+		t.Fatalf("checks=%d status=%+v", calls, status)
+	}
+	release <- struct{}{}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

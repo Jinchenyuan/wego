@@ -137,6 +137,12 @@ func (n *nativeRPC) Stop(ctx context.Context) error {
 	return n.server.Stop(ctx)
 }
 
+// Wait joins the same shutdown after a forced Stop. The direct server's
+// idempotent Stop waits for active handlers and registry withdrawal.
+func (n *nativeRPC) Wait(ctx context.Context) error {
+	return n.server.Stop(ctx)
+}
+
 func (n *nativeRPC) CheckRegistration(ctx context.Context) error {
 	if !n.serving.Load() {
 		return nil

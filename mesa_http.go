@@ -2,6 +2,7 @@ package wego
 
 import (
 	"net"
+	"net/http"
 
 	"github.com/Jinchenyuan/wego/transport"
 	httptransport "github.com/Jinchenyuan/wego/transport/http"
@@ -24,8 +25,26 @@ func (m *Mesa) configureHTTP() {
 		httptransport.WithAccessLog(cfg.DisableAccessLog, cfg.AccessLogSampleRate, cfg.SlowRequestThreshold),
 		httptransport.WithTelemetry(m.Telemetry, m.Metrics),
 	)
+	m.httpServer.GetEngine().Use(m.trackHTTPHandler)
 	m.registerHealthRoutes(m.httpServer)
 	m.servers = append(m.servers, m.httpServer)
+}
+
+// Closing a connection cancels the request but does not join its handler.
+// Admit requests under the same lock that publishes StateStopping so no
+// new handler can start using shared resources after the final Wait.
+func (m *Mesa) trackHTTPHandler(c *gin.Context) {
+	m.runtimeMu.RLock()
+	state := m.state
+	if state == StateStopping || state == StateStopped {
+		m.runtimeMu.RUnlock()
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, HealthStatus{State: state})
+		return
+	}
+	m.httpHandlers.Add(1)
+	m.runtimeMu.RUnlock()
+	defer m.httpHandlers.Done()
+	c.Next()
 }
 
 func (m *Mesa) registerHealthRoutes(server *httptransport.Server) {
