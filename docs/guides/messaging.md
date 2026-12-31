@@ -1,5 +1,7 @@
 # Messaging with Mesa and standalone applications
 
+[中文指南：消息所有权、停机与验证](messaging.zh-CN.md)
+
 The standalone [Messaging module](../../messaging/README.md) includes an in-process
 memory stream and supports [Redis Streams](../../messaging/stream/redis/README.md)
 and custom backends. Register handlers with

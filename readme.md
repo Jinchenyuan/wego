@@ -13,6 +13,8 @@ producer-only services with shared resources and readiness checks.
 metrics, linked OpenTelemetry traces and structured logs.
 [Wego Messaging](messaging/README.md) supports in-memory streams,
 [Redis Streams](messaging/stream/redis/README.md) and custom backends.
+It supersedes Wego Pub/Sub. [Migrate existing applications](docs/guides/messaging.zh-CN.md#pubsub)
+before switching Redis namespaces.
 [Register Messaging with Mesa](docs/guides/messaging.md#mesa-integration) to share Redis, expose metrics and monitor consumer readiness.
 The [Wego RPC module](rpc/README.md#standalone-module) includes the client, server and code generator.
 
@@ -37,7 +39,7 @@ For standalone messaging, install [Wego Messaging](messaging/README.md#install).
 The core includes the in-memory stream. Redis and observability are optional.
 
 ```sh
-go get github.com/Jinchenyuan/wego/messaging@v0.1.0
+go get github.com/Jinchenyuan/wego/messaging@v0.1.1
 ```
 
 For an RPC-only application, install the standalone module instead. The

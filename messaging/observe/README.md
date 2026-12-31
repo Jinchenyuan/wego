@@ -11,7 +11,7 @@ Install the adapter in your application module. Go also resolves the core
 Messaging dependency.
 
 ```sh
-go get github.com/Jinchenyuan/wego/messaging/observe@v0.1.0
+go get github.com/Jinchenyuan/wego/messaging/observe@v0.1.1
 ```
 
 Run the [standalone example](example/main.go) from this directory with

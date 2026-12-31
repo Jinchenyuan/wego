@@ -11,13 +11,18 @@ hook retains command arguments after a failed write, it cannot observe
 later changes to the publisher's buffer. Direct `Stream.Publish` calls
 transfer ownership to the stream.
 
+Standard go-redis clients send a single `XADD` command through `Process`,
+including client hooks. Decorated clients still receive their `XAdd`
+method calls. Nil headers and empty maps round-trip separately as JSON
+`null` and `{}`. See the [paired Redis measurements](../../../benchmarks/messaging/comparison/redis-m2/REPORT.md).
+
 ## Try it
 
 Install the adapter in your application module. Go also resolves the core
 Messaging dependency.
 
 ```sh
-go get github.com/Jinchenyuan/wego/messaging/stream/redis@v0.1.0
+go get github.com/Jinchenyuan/wego/messaging/stream/redis@v0.1.1
 ```
 
 Use a dedicated Redis instance. From the repository root, run the publisher
@@ -125,7 +130,9 @@ replays after ambiguous connection failures.
   ownership has changed returns `ErrStaleDelivery`.
 - A single Ack starts immediately. Concurrent Ack calls on the same
   consumer with the same comparable context can share a Lua command
-  (up to 32 receipts). Each caller waits for its own result. A stale
+  (up to 32 receipts). With one command in flight, eight queued receipts
+  start an overlapping command. A read's last Ack or command completion
+  can flush a partial batch sooner. Each caller waits for its own result. A stale
   owner or attempt leaves that entry pending and does not prevent
   valid acknowledgements in the batch. Retry, DeadLetter and Extend
   execute separately. No application setting is required.
@@ -172,6 +179,9 @@ latency and settlement. Graceful shutdown keeps renewing until handlers
 finish. A forced stop cancels renewals. Renewal failure cancels the affected
 handler, suppresses its settlement and stops new reads. Check `Service.Wait`
 for the error. Handlers must honor cancellation and tolerate redelivery.
+If Redis applied the extension before the connection failed, the entry
+stays protected until that extension expires. A replacement consumer can
+handle new messages in the meantime.
 
 For manual consumption, use the receipt's `messaging.LeaseExtender` to call
 `Extend(ctx, duration)` before the lease expires. The duration protects

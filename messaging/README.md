@@ -6,7 +6,13 @@ only the standard library. Choose the built-in memory stream, the optional
 adds persistent named groups, delayed retries, dead letters, automatic lease
 renewal and explicit safe trimming.
 
-See [performance and reliability tests](../benchmarks/messaging/README.md)
+Messaging supersedes Wego Pub/Sub. When upgrading, change all imports
+together. To keep existing Redis groups and pending work, configure the
+previous prefix on both publishers and consumers. The old default was
+`wego:pubsub:v1`. See the [migration guide](../docs/guides/messaging.zh-CN.md#pubsub).
+
+See the [Chinese guide to delivery and shutdown](../docs/guides/messaging.zh-CN.md)
+and [performance and reliability tests](../benchmarks/messaging/README.md)
 for the benchmark matrix, saturation behavior and Redis restart drill.
 
 ## Install
@@ -15,9 +21,9 @@ Run the first command in your Go module to use Messaging and the in-memory
 stream without Mesa. Add the other modules only if you need them.
 
 ```sh
-go get github.com/Jinchenyuan/wego/messaging@v0.1.0
-go get github.com/Jinchenyuan/wego/messaging/stream/redis@v0.1.0
-go get github.com/Jinchenyuan/wego/messaging/observe@v0.1.0
+go get github.com/Jinchenyuan/wego/messaging@v0.1.1
+go get github.com/Jinchenyuan/wego/messaging/stream/redis@v0.1.1
+go get github.com/Jinchenyuan/wego/messaging/observe@v0.1.1
 ```
 
 ## Run subscription workers
@@ -72,7 +78,9 @@ return svc.Wait(context.Background())
 - Canceling the start context or calling `Stop(ctx)` stops new reads. Workers
   finish accepted messages before consumers close. If the stop context
   expires, Stop returns its error and cancels outstanding work. Cleanup
-  continues until handlers return. Interrupted deliveries are left
+  continues until handlers return. If cancellation arrives while a worker
+  copies a large delivery, it releases the read and skips the handler.
+  Interrupted at-least-once deliveries are left
   unacknowledged for backend recovery where supported.
 - `Wait(ctx)` observes completion and returns terminal errors. Canceling its
   context only stops the wait. After a Stop timeout, use Wait with a fresh
@@ -314,6 +322,9 @@ continues to support immediate retries only.
 
 - The application owns the stream. Each consumer belongs to its opener.
   Receive must honor cancellation and Close must unblock pending reads.
+- Return independent writable payloads and headers. Callers can retain
+  them after settlement. Reusing internal storage must never change an
+  earlier delivery or let its holder modify another delivery.
 - Advertise stable capabilities. Unsupported requests fail with
   `ErrUnsupportedCapability`. Batch publishing belongs to the stream, batch
   confirmation to the consumer and lease renewal to the acknowledgement
@@ -354,8 +365,30 @@ func TestStream(t *testing.T) {
 }
 ```
 
-The suite checks delivery, cancellation and close behavior for each
+The suite checks delivery, retained data, cancellation and close behavior for each
 advertised mode. Named groups enable competition and fan-out checks.
 At-least-once delivery enables retry isolation and concurrent settlement
 checks. The suite also tests advertised delay, dead-letter and lease
 capabilities. Test backend-specific limits and recovery behavior separately.
+
+### Verify a checkout
+
+Run from the repository root. The standalone test builds three external
+examples offline with the minimum Go version declared in `messaging/go.mod`
+as their module directive. It runs with the selected toolchain.
+
+```sh
+GOWORK=off go test -C messaging -race -count=1 ./...
+GOWORK=off go test -C messaging/observe -race -count=1 ./...
+```
+
+Set `WEGO_REDIS_ADDR` to a dedicated Redis 7.4 test instance to enable
+the Redis contract, recovery and Mesa tests. Without it, the tests that
+require Redis skip. See the [isolated Docker example](../docs/guides/messaging.zh-CN.md#redis).
+
+```sh
+export GOWORK=off
+go test -C messaging/stream/redis -race -count=1 ./...
+go test -race -count=1 ./integration/messaging/... ./benchmarks/messaging
+bash benchmarks/messaging/run.sh smoke
+```

@@ -3,9 +3,9 @@ module github.com/Jinchenyuan/wego
 go 1.26.0
 
 require (
-	github.com/Jinchenyuan/wego/messaging v0.1.0
-	github.com/Jinchenyuan/wego/messaging/observe v0.1.0
-	github.com/Jinchenyuan/wego/messaging/stream/redis v0.1.0
+	github.com/Jinchenyuan/wego/messaging v0.1.1
+	github.com/Jinchenyuan/wego/messaging/observe v0.1.1
+	github.com/Jinchenyuan/wego/messaging/stream/redis v0.1.1
 	github.com/Jinchenyuan/wego/rpc v0.1.0
 	github.com/Jinchenyuan/wego/scheduler v0.1.0
 	github.com/Jinchenyuan/wego/scheduler/observe v0.1.0

@@ -3,8 +3,8 @@ module github.com/Jinchenyuan/wego/benchmarks/messaging/comparison
 go 1.26.0
 
 require (
-	github.com/Jinchenyuan/wego/messaging v0.1.0
-	github.com/Jinchenyuan/wego/messaging/stream/redis v0.1.0
+	github.com/Jinchenyuan/wego/messaging v0.1.1
+	github.com/Jinchenyuan/wego/messaging/stream/redis v0.1.1
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/ThreeDotsLabs/watermill-redisstream v1.4.5
 	github.com/redis/go-redis/v9 v9.18.0

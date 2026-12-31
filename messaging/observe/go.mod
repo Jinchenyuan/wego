@@ -3,7 +3,7 @@ module github.com/Jinchenyuan/wego/messaging/observe
 go 1.26.0
 
 require (
-	github.com/Jinchenyuan/wego/messaging v0.1.0
+	github.com/Jinchenyuan/wego/messaging v0.1.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
