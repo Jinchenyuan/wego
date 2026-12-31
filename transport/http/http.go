@@ -61,6 +61,8 @@ func NewHTTPServer(opts ...Options) *Server {
 	}
 
 	r := gin.New()
+	// Trust the direct peer unless the application designates its proxies.
+	_ = r.SetTrustedProxies(nil)
 	r.Use(requestID())
 	if !o.DisableAccessLog {
 		r.Use(accessLog(o.AccessLogSampleRate, o.SlowRequestThreshold))
@@ -194,8 +196,9 @@ func requestLimits(maxBody int64, timeout time.Duration) gin.HandlerFunc {
 func recovery() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
-			if r := recover(); r != nil {
-				logger.GetLogger("http").ErrorContext(c.Request.Context(), "panic method=", c.Request.Method, " path=", c.Request.URL.Path, " error=", r, " stack=", string(debug.Stack()))
+			if recover() != nil {
+				// Paths and panic values can contain private application data.
+				logger.GetLogger("http").ErrorContext(c.Request.Context(), "panic method=", c.Request.Method, " route=", c.FullPath(), " stack=", string(debug.Stack()))
 				abort(c, http.StatusInternalServerError, "internal server error")
 			}
 		}()

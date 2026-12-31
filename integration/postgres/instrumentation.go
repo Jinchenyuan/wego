@@ -37,8 +37,8 @@ func (h *BunQueryHook) AfterQuery(ctx context.Context, event *bun.QueryEvent) {
 	result := "success"
 	if event.Err != nil && event.Err != sql.ErrNoRows {
 		result = "error"
-		span.RecordError(event.Err)
-		span.SetStatus(codes.Error, event.Err.Error())
+		// Driver errors may contain private connection or row data.
+		span.SetStatus(codes.Error, "")
 	}
 	labels := map[string]string{"operation": strings.ToUpper(event.Operation()), "result": result}
 	h.metrics.Inc("wego_postgres_queries_total", labels)

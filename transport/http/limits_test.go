@@ -109,6 +109,9 @@ func TestRecoveryObservability(t *testing.T) {
 	if len(spans) != 3 || spans[0].Name() != "GET /panic/:id" || spans[0].Status().Code != codes.Error || spans[1].Status().Code == codes.Error || spans[2].Name() != "GET unmatched" {
 		t.Fatalf("spans %v", spans)
 	}
+	if strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "/panic/101") {
+		t.Error("HTTP log contained panic data or raw request path")
+	}
 	if !strings.Contains(buf.String(), "route=/panic/:id status=500") {
 		t.Fatalf("access log %s", buf.String())
 	}
@@ -169,6 +172,24 @@ func TestRejectionMetrics(t *testing.T) {
 		want := fmt.Sprintf(`wego_http_server_requests_total{method="POST",route="%s",status="%d"} 1`, path, w.Code)
 		if !strings.Contains(scrape.Body.String(), want) {
 			t.Fatal(want, scrape.Body)
+		}
+	}
+}
+
+func TestForwardedAddressRequiresTrustedProxy(t *testing.T) {
+	s := NewHTTPServer(WithAccessLog(true, 0, 0))
+	s.RegisterRoute("GET", "/", func(c *gin.Context) { c.String(200, c.ClientIP()) })
+	for _, want := range []string{"192.0.2.1", "192.0.2.2"} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "192.0.2.1:54321"
+		req.Header.Set("X-Forwarded-For", "192.0.2.2")
+		w := httptest.NewRecorder()
+		s.Handler.ServeHTTP(w, req)
+		if w.Body.String() != want {
+			t.Errorf("got client %s, want %s", w.Body.String(), want)
+		}
+		if err := s.GetEngine().SetTrustedProxies([]string{"192.0.2.1"}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

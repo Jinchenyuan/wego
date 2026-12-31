@@ -28,8 +28,8 @@ func (h *RedisHook) DialHook(next redis.DialHook) redis.DialHook {
 		defer span.End()
 		conn, err := next(ctx, network, addr)
 		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+			// Driver errors may contain private connection or row data.
+			span.SetStatus(codes.Error, "")
 		}
 		return conn, err
 	}
