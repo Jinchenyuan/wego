@@ -1,6 +1,7 @@
 package wego
 
 import (
+	"slices"
 	"time"
 
 	"github.com/Jinchenyuan/wego/logger"
@@ -99,7 +100,10 @@ func WithLogLevel(level logger.Level) Options {
 	}
 }
 
+// WithServers replaces the additional servers. Mesa snapshots the list and
+// starts them in order after its built-in servers.
 func WithServers(servers ...transport.Server) Options {
+	servers = slices.Clone(servers)
 	return func(o *options) {
 		o.Servers = servers
 	}

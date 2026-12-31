@@ -62,8 +62,6 @@ func ParseLevel(str string) Level {
 	}
 }
 
-var defaultLogger = log.New(os.Stdout, "", 0)
-
 var exitProcess = os.Exit
 
 var loggerRegistry sync.Map
@@ -99,7 +97,7 @@ func NewLogger(serviceName string) *Logger {
 	return &Logger{
 		serviceName: name,
 		level:       Info,
-		base:        defaultLogger,
+		base:        log.New(os.Stdout, "", 0),
 	}
 }
 

@@ -110,3 +110,14 @@ func TestLoggerFatalCallsExit(t *testing.T) {
 		t.Fatalf("unexpected fatal record: %#v", record)
 	}
 }
+
+func TestLoggerOutputIsIndependent(t *testing.T) {
+	first, second := NewLogger("one"), NewLogger("two")
+	old := first.Output()
+	defer first.SetOutput(old)
+	var buf bytes.Buffer
+	first.SetOutput(&buf)
+	if second.Output() == &buf || NewLogger("three").Output() == &buf {
+		t.Fatal("SetOutput redirected unrelated services")
+	}
+}

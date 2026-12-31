@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"go.opentelemetry.io/otel"
@@ -49,7 +50,7 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	if strings.TrimSpace(cfg.OTLPEndpoint) == "" {
 		return nil, errors.New("telemetry OTLP endpoint is required")
 	}
-	if cfg.TraceSampleRatio < 0 || cfg.TraceSampleRatio > 1 {
+	if math.IsNaN(cfg.TraceSampleRatio) || cfg.TraceSampleRatio < 0 || cfg.TraceSampleRatio > 1 {
 		return nil, fmt.Errorf("telemetry trace sample ratio must be between 0 and 1")
 	}
 	if cfg.TraceSampleRatio == 0 {
@@ -62,13 +63,13 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	if cfg.Insecure {
 		options = append(options, otlptracegrpc.WithInsecure())
 	}
-	exporter, err := otlptracegrpc.New(ctx, options...)
-	if err != nil {
-		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
-	}
 	res, err := resource.New(ctx, resource.WithAttributes(semconv.ServiceName(cfg.ServiceName)))
 	if err != nil {
 		return nil, fmt.Errorf("create telemetry resource: %w", err)
+	}
+	exporter, err := otlptracegrpc.New(ctx, options...)
+	if err != nil {
+		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
 	}
 	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.TraceSampleRatio))
 	r.tracerProvider = sdktrace.NewTracerProvider(

@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"math"
 	"testing"
 )
 
@@ -23,5 +24,13 @@ func TestDisabledRuntimeIsNoopAndClosable(t *testing.T) {
 func TestEnabledRuntimeValidatesEndpoint(t *testing.T) {
 	if _, err := New(context.Background(), Config{Enabled: true, ServiceName: "orders"}); err == nil {
 		t.Fatal("expected missing endpoint error")
+	}
+}
+
+func TestEnabledRuntimeRejectsNaNSampling(t *testing.T) {
+	rt, err := New(t.Context(), Config{Enabled: true, ServiceName: "orders", OTLPEndpoint: "localhost:4317", TraceSampleRatio: math.NaN()})
+	if err == nil {
+		_ = rt.Shutdown(t.Context())
+		t.Fatal("expected invalid sample ratio")
 	}
 }

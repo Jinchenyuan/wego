@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"math"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jinchenyuan/wego/logger"
 	"github.com/Jinchenyuan/wego/telemetry"
+	"github.com/Jinchenyuan/wego/transport"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/grpc"
 )
@@ -60,6 +63,10 @@ func TestConfigValidationParity(t *testing.T) {
 		cfg   Config
 		opt   Options
 	}{
+		{"http.access_log_sample_rate", Config{HTTP: HTTPConfig{AccessLogSampleRate: math.NaN()}}, WithHTTPConfig(HTTPConfig{AccessLogSampleRate: math.NaN()})},
+		{"telemetry.trace_sample_ratio", Config{Telemetry: telemetry.Config{TraceSampleRatio: math.NaN()}}, WithTelemetry(telemetry.Config{TraceSampleRatio: math.NaN()})},
+		{"log_level", Config{LogLevel: "verbose"}, WithLogLevel(logger.Level(42))},
+		{"etcd.dial_options[0]", Config{Etcd: clientv3.Config{DialOptions: []grpc.DialOption{nil}}}, WithEtcdConfig(clientv3.Config{DialOptions: []grpc.DialOption{nil}})},
 		{"shutdown_timeout", Config{ShutdownTimeout: -1}, WithShutdownTimeout(-1)},
 		{"http.host", Config{HTTP: HTTPConfig{Host: "not-an-ip"}}, WithHTTPConfig(HTTPConfig{Host: "not-an-ip"})},
 		{"http.max_concurrent_requests", Config{HTTP: HTTPConfig{MaxConcurrentRequests: -1}}, WithHTTPConfig(HTTPConfig{MaxConcurrentRequests: -1})},
@@ -208,6 +215,55 @@ func TestShutdownTimeoutConfig(t *testing.T) {
 		}
 		if got.shutdownTimeout != want {
 			t.Fatalf("timeout=%s, want %s", got.shutdownTimeout, want)
+		}
+	}
+}
+
+func TestRejectNilExtensionsBeforeOpen(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		opt   Options
+	}{
+		{"servers[0]", WithServers(nil)},
+		{"servers[0]", WithServers((*lifecycleServer)(nil))},
+		{"rpc.options[0]", WithWegoRPCOptions(nil)},
+	} {
+		opts := []Options{tc.opt, WithResource(ResourceFactory{Name: "unused", Open: func(*telemetry.Runtime, *telemetry.Registry) (Resource, error) {
+			t.Fatal("resource opened")
+			return Resource{}, nil
+		}})}
+		_, newErr := New(opts...)
+		for _, err := range []error{ValidateOptions(opts...), newErr} {
+			var field *ConfigError
+			if !errors.As(err, &field) || field.Field != tc.field {
+				t.Errorf("want %s, got %v", tc.field, err)
+			}
+		}
+	}
+}
+
+func TestServerOptionsSnapshot(t *testing.T) {
+	server := &lifecycleServer{}
+	items := []transport.Server{server}
+	opt := WithServers(items...)
+	items[0] = nil
+	o, err := prepareOptions([]Options{opt})
+	if err != nil || o.Servers[0] != server {
+		t.Fatalf("server option changed: %v", err)
+	}
+}
+
+func TestLogLevelDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		opts []Options
+		want logger.Level
+	}{
+		{nil, logger.Info},
+		{[]Options{WithLogLevel(logger.Debug)}, logger.Debug},
+	} {
+		o, err := prepareOptions(tc.opts)
+		if err != nil || o.LogLevel != tc.want {
+			t.Errorf("got %v, %v", o.LogLevel, err)
 		}
 	}
 }

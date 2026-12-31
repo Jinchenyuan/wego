@@ -3,6 +3,7 @@ package wego
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -52,6 +53,19 @@ func (o *options) prepare() error {
 		Etcd:            o.EtcdConfig,
 	}
 	result := errors.Join(cfg.Validate(), o.validateExtensions())
+	if o.LogLevel.String() == "" {
+		result = errors.Join(result, &ConfigError{Field: "log_level", Message: "invalid log level"})
+	}
+	for i, s := range o.Servers {
+		if rpc.IsNil(s) {
+			result = errors.Join(result, &ConfigError{Field: fmt.Sprintf("servers[%d]", i), Message: "nil server"})
+		}
+	}
+	for i, opt := range o.nativeOptions {
+		if opt == nil {
+			result = errors.Join(result, &ConfigError{Field: fmt.Sprintf("rpc.options[%d]", i), Message: "nil option"})
+		}
+	}
 	if o.registrySet {
 		if rpc.IsNil(o.nativeRegistry) {
 			result = errors.Join(result, fmt.Errorf("%w: nil registry", ErrWegoRPCNotConfigured))
@@ -70,7 +84,7 @@ func ValidateOptions(opts ...Options) error {
 }
 
 func prepareOptions(opts []Options) (options, error) {
-	var o options
+	o := options{LogLevel: logger.Info}
 	for _, opt := range opts {
 		if opt == nil {
 			return o, &ConfigError{Field: "options", Message: "nil option"}
@@ -86,6 +100,9 @@ func (c Config) Validate() error {
 	invalid := func(field, message string) {
 		result = errors.Join(result, &ConfigError{Field: field, Message: message})
 	}
+	if level := strings.TrimSpace(c.LogLevel); level != "" && !strings.EqualFold(level, logger.ParseLevel(level).String()) {
+		invalid("log_level", "must be debug, info, warn, error or fatal")
+	}
 	if c.HTTP.Host != "" && net.ParseIP(c.HTTP.Host) == nil {
 		invalid("http.host", "must be an IPv4 or IPv6 address")
 	}
@@ -95,7 +112,7 @@ func (c Config) Validate() error {
 	if c.HTTP.Port < 0 || c.HTTP.Port > 65535 {
 		invalid("http.port", "must be between 0 and 65535")
 	}
-	if c.Telemetry.TraceSampleRatio < 0 || c.Telemetry.TraceSampleRatio > 1 {
+	if math.IsNaN(c.Telemetry.TraceSampleRatio) || c.Telemetry.TraceSampleRatio < 0 || c.Telemetry.TraceSampleRatio > 1 {
 		invalid("telemetry.trace_sample_ratio", "must be between 0 and 1")
 	}
 	if c.Telemetry.Enabled {
@@ -123,7 +140,7 @@ func (c Config) Validate() error {
 	if c.HTTP.MaxBodyBytes < 0 {
 		invalid("http.max_body_bytes", "must not be negative")
 	}
-	if c.HTTP.AccessLogSampleRate < 0 || c.HTTP.AccessLogSampleRate > 1 {
+	if math.IsNaN(c.HTTP.AccessLogSampleRate) || c.HTTP.AccessLogSampleRate < 0 || c.HTTP.AccessLogSampleRate > 1 {
 		invalid("http.access_log_sample_rate", "must be between 0 and 1")
 	}
 	duration("http.slow_request_threshold", c.HTTP.SlowRequestThreshold)
@@ -131,6 +148,11 @@ func (c Config) Validate() error {
 	duration("etcd.auto_sync_interval", c.Etcd.AutoSyncInterval)
 	if c.Etcd.MaxCallRecvMsgSize > 0 && c.Etcd.MaxCallSendMsgSize > c.Etcd.MaxCallRecvMsgSize {
 		invalid("etcd.max_call_recv_msg_size", "must be at least the send limit")
+	}
+	for i, opt := range c.Etcd.DialOptions {
+		if rpc.IsNil(opt) {
+			invalid(fmt.Sprintf("etcd.dial_options[%d]", i), "nil option")
+		}
 	}
 	for i, endpoint := range c.Etcd.Endpoints {
 		if strings.TrimSpace(endpoint) == "" {
@@ -151,7 +173,7 @@ func (c Config) Options() ([]Options, error) {
 	return []Options{
 		WithProfile(c.Profile),
 		WithShutdownTimeout(c.ShutdownTimeout),
-		WithLogLevel(logger.ParseLevel(c.LogLevel)),
+		WithLogLevel(logger.ParseLevel(strings.TrimSpace(c.LogLevel))),
 		WithTelemetry(c.Telemetry),
 		WithHTTPConfig(c.HTTP),
 		WithRPCConfig(c.RPC),
