@@ -14,6 +14,8 @@ import (
 var ErrRuntimeStarted = errors.New("mesa runtime already started")
 var ErrEtcdNotConfigured = errors.New("etcd is not configured")
 
+// Mesa owns the servers, components and shared resources of one application.
+// Construct it with New and call Run once, or Shutdown if startup is abandoned.
 type Mesa struct {
 	opts      options
 	etcdCtl   *etcd.Ctl
@@ -37,6 +39,8 @@ type Mesa struct {
 	shutdownErr    error
 }
 
+// New validates all options before acquiring resources. A failed construction
+// rolls back acquired resources and leaves the global runtime unchanged.
 func New(opts ...Options) (*Mesa, error) {
 	o, err := prepareOptions(opts)
 	if err != nil {
@@ -50,8 +54,12 @@ func New(opts ...Options) (*Mesa, error) {
 		Metrics:        telemetry.NewRegistry(),
 	}
 	if err := m.initialize(); err != nil {
-		if cleanupErr := m.releaseResources(context.Background()); cleanupErr != nil {
-			return nil, errors.Join(err, cleanupErr)
+		// A factory may have retained m. Freeze registration before cleanup
+		// and publish the same final result to subsequent Shutdown calls.
+		m.beginShutdown(context.Background())
+		<-m.shutdownDone
+		if m.shutdownErr != nil {
+			return nil, errors.Join(err, m.shutdownErr)
 		}
 		return nil, err
 	}

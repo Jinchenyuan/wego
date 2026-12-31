@@ -378,3 +378,24 @@ func TestMesaRPCShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterComponentBatchIsAtomic(t *testing.T) {
+	m, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Shutdown(t.Context())
+	old := &recordedItem{name: "old"}
+	if err := m.RegisterComponent(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, duplicate := range []string{" old ", " new "} {
+		err := m.RegisterComponent(&recordedItem{name: "new"}, &recordedItem{name: duplicate})
+		if !errors.Is(err, ErrComponentExists) {
+			t.Fatalf("duplicate %q: %v", duplicate, err)
+		}
+		if _, ok := m.GetComponent("new"); ok || len(m.Components()) != 1 {
+			t.Fatalf("failed batch with %q changed registry", duplicate)
+		}
+	}
+}

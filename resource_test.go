@@ -193,3 +193,31 @@ func TestReadinessDuringForcedStop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFailedAssemblyFinalizesMesa(t *testing.T) {
+	buildErr, closeErr := errors.New("build failed"), errors.New("close failed")
+	var captured *Mesa
+	var calls int
+	m, err := New(WithComponentFactory(ComponentFactory{New: func(m *Mesa) (Component, error) {
+		captured = m
+		if err := m.OnCleanup(func() error {
+			calls++
+			if err := m.OnCleanup(func() error { return nil }); !errors.Is(err, ErrRuntimeStarted) {
+				t.Errorf("accepted cleanup during rollback: %v", err)
+			}
+			return closeErr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return nil, buildErr
+	}}))
+	if m != nil || !errors.Is(err, buildErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("New: %v", err)
+	}
+	if captured.State() != StateStopped {
+		t.Fatalf("failed runtime state %s", captured.State())
+	}
+	if err := captured.Shutdown(t.Context()); !errors.Is(err, closeErr) || calls != 1 {
+		t.Fatalf("Shutdown: %v, calls=%d", err, calls)
+	}
+}

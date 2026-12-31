@@ -56,6 +56,7 @@ func MustGetComponentAs[T any](m *Mesa, name string) T {
 	panic(fmt.Sprintf("component %q not found or has unexpected type", name))
 }
 
+// RegisterComponent adds the entire batch in order or leaves the registry unchanged.
 func (m *Mesa) RegisterComponent(items ...Component) error {
 	if state := m.State(); state != "" && state != StateNew {
 		return ErrRuntimeStarted
@@ -63,6 +64,7 @@ func (m *Mesa) RegisterComponent(items ...Component) error {
 	// Name may consult Mesa. Resolve names without holding the lifecycle lock,
 	// then recheck the registration boundary before publishing the batch.
 	names := make([]string, len(items))
+	seen := make(map[string]struct{}, len(items))
 	for i, c := range items {
 		if rpc.IsNil(c) {
 			return errors.New("component is nil")
@@ -71,6 +73,10 @@ func (m *Mesa) RegisterComponent(items ...Component) error {
 		if name == "" {
 			return errors.New("component name is empty")
 		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("%w: %s", ErrComponentExists, name)
+		}
+		seen[name] = struct{}{}
 		names[i] = name
 	}
 	m.runtimeMu.Lock()
@@ -78,13 +84,14 @@ func (m *Mesa) RegisterComponent(items ...Component) error {
 	if m.state != "" && m.state != StateNew {
 		return ErrRuntimeStarted
 	}
-	for i, c := range items {
-		name := names[i]
+	for _, name := range names {
 		if _, ok := m.componentIndex[name]; ok {
 			return fmt.Errorf("%w: %s", ErrComponentExists, name)
 		}
-		m.components = append(m.components, c)
-		m.componentIndex[name] = c
+	}
+	m.components = append(m.components, items...)
+	for i, name := range names {
+		m.componentIndex[name] = items[i]
 	}
 	return nil
 }
