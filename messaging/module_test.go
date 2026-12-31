@@ -34,8 +34,10 @@ func TestStandaloneModule(t *testing.T) {
 	if deps := run(root, "list", "-mod=readonly", "-deps", "-f", "{{if not .Standard}}{{if not .Module.Main}}{{.ImportPath}}{{end}}{{end}}", "./..."); deps != "" {
 		t.Fatalf("unexpected external dependencies: %s", deps)
 	}
+	// go mod init can default to an older Go version than the dependency requires.
+	version := run(root, "list", "-mod=readonly", "-m", "-f", "{{.GoVersion}}")
 	run(dir, "mod", "init", "example.org/consumer")
-	run(dir, "mod", "edit", "-require="+module+"@v0.0.0", "-replace="+module+"="+root)
+	run(dir, "mod", "edit", "-go="+version, "-require="+module+"@v0.0.0", "-replace="+module+"="+root)
 	if got := run(dir, "run", "-mod=readonly", "./standalone"); got != "orders order-1 ff0080\norder-1 1" {
 		t.Fatalf("unexpected external consumer output %q", got)
 	}

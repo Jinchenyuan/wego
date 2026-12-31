@@ -203,14 +203,14 @@ func (p *subscriptionRunner) discardRead(msg ReceivedMessage) {
 
 func (p *subscriptionRunner) process(msg ReceivedMessage, slot *leaseSlot) {
 	r := p.run
-	canceled := r.work.Err() != nil
 	if p.deferred && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
-		msg = p.receiver.FinishRead(msg, !canceled, ownership.Token{})
+		msg = p.receiver.FinishRead(msg, r.work.Err() == nil, ownership.Token{})
 		if p.copySlots != nil {
 			<-p.copySlots
 		}
 	}
-	if canceled {
+	// Forced shutdown may have canceled work while the copy was running.
+	if r.work.Err() != nil {
 		return
 	}
 	d := &msg.Delivery

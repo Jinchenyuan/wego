@@ -1,11 +1,13 @@
 package memory_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Jinchenyuan/wego/messaging"
@@ -230,4 +232,66 @@ func TestFanoutAfterPrivateQueuesCloseOutOfOrder(t *testing.T) {
 		}
 		check(t, receive(t, named, 1, id)[0].Ack.Ack(ctx), nil)
 	}
+}
+
+// Both groups lose their consumers while one is retrying and the other
+// has handlers blocked on cancellation. Each group must recover its own copy.
+func TestForcedStopMixedFanout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		s := newStream(t, memory.WithCapacity(2))
+		other := open(t, s, "other", messaging.AtLeastOnce)
+		svc, err := messaging.New(messaging.WithStream(s))
+		check(t, err, nil)
+		started := make(chan struct{}, 2)
+		svc.MustSubscribe(messaging.Subscription{
+			Topic: "orders", Group: "workers", Concurrency: 2,
+			Handler: messaging.HandlerFunc(func(ctx context.Context, d *messaging.Delivery) error {
+				d.Data[0], d.Headers["id"] = 0, "worker"
+				started <- struct{}{}
+				<-ctx.Done()
+				return ctx.Err()
+			}),
+		})
+		check(t, svc.Start(ctx), nil)
+		want := map[string][]byte{"small": bytes.Repeat([]byte{1}, 128), "large": bytes.Repeat([]byte{2}, 65536)}
+		for _, id := range []string{"small", "large"} {
+			_, err := svc.Publish(ctx, "orders", messaging.Message{
+				MessageID: id, Data: want[id], Headers: map[string]string{"id": id},
+			})
+			check(t, err, nil)
+		}
+		<-started
+		<-started
+		held := receive(t, other, 2, "small", "large")
+		held[0].Delivery.Data[0], held[0].Delivery.Headers["id"] = 0, "other"
+		closed := make(chan error, 1)
+		go func() {
+			retryErr := held[0].Ack.Retry(ctx, 0)
+			closed <- errors.Join(retryErr, other.Close(ctx))
+		}()
+		stop, cancel := context.WithCancel(ctx)
+		cancel()
+		check(t, svc.Stop(stop), context.Canceled)
+		check(t, svc.Wait(ctx), nil)
+		check(t, <-closed, nil)
+		check(t, held[1].Ack.Ack(ctx), messaging.ErrStaleDelivery)
+
+		for _, group := range []string{"workers", "other"} {
+			c := open(t, s, group, messaging.AtLeastOnce)
+			for _, m := range receive(t, c, 2, "small", "large") {
+				d := m.Delivery
+				if d.Attempt != 2 || d.Headers["id"] != d.MessageID || !bytes.Equal(d.Data, want[d.MessageID]) {
+					t.Fatalf("corrupt recovery in %s: id=%s attempt=%d", group, d.MessageID, d.Attempt)
+				}
+				check(t, m.Ack.Ack(ctx), nil)
+			}
+			stats, err := s.GroupStats(ctx, "orders", group)
+			check(t, err, nil)
+			if stats.Pending != 0 || stats.Lag != 0 {
+				t.Fatalf("%s not drained: %+v", group, stats)
+			}
+			check(t, c.Close(ctx), nil)
+		}
+	})
 }

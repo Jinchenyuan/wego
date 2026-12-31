@@ -336,3 +336,54 @@ func TestManyIdleStreamsClose(t *testing.T) {
 		}
 	})
 }
+
+// A late reader can be the last owner after its consumer closes. Return
+// its buffer to a full cache as the idle timer fires and the stream closes.
+func TestLastReaderDuringCacheClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		s, err := New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := subscribe(t, s, "", messaging.AtLeastOnce)
+		svc, err := messaging.New(messaging.WithStream(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := bytes.Repeat([]byte{42}, ownership.WorkerCopySize)
+		if _, err := svc.Publish(ctx, "orders", messaging.Message{Data: data}); err != nil {
+			t.Fatal(err)
+		}
+		token := ownership.Token{}
+		batch, err := c.ReceiveInto(ctx, 1, nil, true, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := batch[0].Ack.(*receipt).pin
+		if err := c.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if src == nil || src.refs.Load() != 1 {
+			t.Fatal("expected only the deferred reader to own the original")
+		}
+		s.mu.Lock()
+		for range maxIdleBytes / maxSnapshot {
+			s.cache(&original{data: make([]byte, maxSnapshot)})
+		}
+		s.mu.Unlock()
+		time.AfterFunc(idleCheck, func() { s.Close(ctx) })
+		time.AfterFunc(idleCheck, func() {
+			m := c.FinishRead(batch[0], true, token)
+			if !bytes.Equal(m.Delivery.Data, data) {
+				t.Error("close corrupted the outstanding read")
+			}
+		})
+		time.Sleep(idleCheck)
+		synctest.Wait()
+		if got := src.refs.Load(); got != 0 {
+			t.Fatalf("outstanding references: %d", got)
+		}
+		checkEmptyCache(t, s)
+	})
+}

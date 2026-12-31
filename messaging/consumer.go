@@ -25,8 +25,9 @@ type ConsumerConfig struct {
 }
 
 // Consumer receives at most limit messages per call. The limit must be
-// positive. Receive must honor cancellation. Close must unblock Receive
-// and be safe to call more than once.
+// positive. Each delivery has independent writable data and headers that
+// the caller may retain after settlement. Receive must honor cancellation.
+// Close must unblock Receive and be safe to call more than once.
 type Consumer interface {
 	Receive(ctx context.Context, limit int) ([]ReceivedMessage, error)
 	Close(ctx context.Context) error

@@ -55,7 +55,7 @@ func delivery(n int, ack messaging.Acknowledger) messaging.ReceivedMessage {
 	}}
 }
 
-func runtimeService(t *testing.T, c *runtimeConsumer, sub messaging.Subscription, opts ...messaging.Option) *messaging.Service {
+func runtimeService(t *testing.T, c messaging.Consumer, sub messaging.Subscription, opts ...messaging.Option) *messaging.Service {
 	t.Helper()
 	s := &runtimeStream{stream: stream{caps: messaging.Capabilities{AtLeastOnce: true, DelayedRetry: true, DeadLetter: true}},
 		open: func(context.Context, messaging.ConsumerConfig) (messaging.Consumer, error) { return c, nil }}

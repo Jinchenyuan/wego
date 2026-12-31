@@ -35,6 +35,7 @@ func Run(t *testing.T, factory func(*testing.T) messaging.Stream) {
 	}
 	check := func(name string, mode messaging.DeliveryMode) {
 		run(name+"/Delivery", mode, (*suite).delivery)
+		run(name+"/RetainedDelivery", mode, (*suite).retainedDelivery)
 		run(name+"/Receive", mode, (*suite).lifecycle)
 		if caps.ConsumerGroups {
 			run(name+"/Groups", mode, (*suite).groups)
@@ -186,6 +187,29 @@ func (s *suite) delivery() {
 	s.complete(m)
 	s.empty(other)
 	s.empty(c)
+}
+
+// Retain both views across settlement and a later read. A backend that
+// recycles either the byte slice or the headers would couple the two.
+func (s *suite) retainedDelivery() {
+	c := s.open("orders", "", "worker")
+	s.publish("one")
+	first := s.receive(c, "one", 1)
+	s.complete(first)
+	first.Delivery.Data[0] = 1
+	first.Delivery.Headers["tenant"] = "held"
+
+	s.publish("two")
+	second := s.receive(c, "two", 1)
+	s.complete(second)
+	if first.Delivery.Data[0] != 1 || first.Delivery.Headers["tenant"] != "held" {
+		s.Fatal("a later receive overwrote a completed delivery")
+	}
+	first.Delivery.Data[0] = 2
+	delete(first.Delivery.Headers, "tenant")
+	if !reflect.DeepEqual(second.Delivery.Message, message("two")) {
+		s.Fatal("modifying a completed delivery changed another delivery")
+	}
 }
 
 func (s *suite) groups() {
