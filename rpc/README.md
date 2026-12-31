@@ -239,12 +239,14 @@ not import the etcd adapter.
   clears this delay. Application errors, codec errors and caller cancellation
   do not exclude a node. **Each call selects at most one instance.**
 
-Run the integration tests against an isolated etcd endpoint.
+From the repository root, run `bash scripts/ci/test-etcd.sh` to start a
+temporary etcd container and run all three discovery suites. To supply
+your own isolated etcd endpoint, use the following commands.
 
 ```sh
 export WEGO_TEST_ETCD=127.0.0.1:2379
 go test -C rpc -race -count=1 ./discovery/etcd
-go test -race -count=1 ./examples/rpc
+go test -race -count=1 ./examples/rpc ./examples/remote
 ```
 
 ### Optional outlier detection

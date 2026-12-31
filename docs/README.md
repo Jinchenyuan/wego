@@ -16,6 +16,7 @@ in the guides assume the repository root unless a command changes directories.
 | Register workers and producers with Mesa | [Scheduler integration](guides/scheduler.md) |
 | Measure task latency and verify crash recovery | [Scheduler benchmarks and recovery drills](../benchmarks/scheduler/README.md) |
 | Publish and consume messages | [Standalone Messaging and Mesa integration](guides/messaging.md) |
+| Reproduce CI and verify module releases | [CI and release checks](guides/ci.md) |
 | Start local dependencies | [Docker Compose and Apple container](../deploy/README.md) |
 | Measure RPC performance | [Benchmark commands](../benchmarks/rpc/README.md) |
 | Review past results | [Benchmark archive](benchmarks/README.md) and [RPC optimization history](rpc/optimization-plan.md) |

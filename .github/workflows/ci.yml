@@ -139,3 +139,24 @@ jobs:
             **/go.sum
       - name: Exercise registration, discovery and Mesa against isolated etcd
         run: bash scripts/ci/test-etcd.sh
+
+  release-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache-dependency-path: |
+            **/go.mod
+            **/go.sum
+      - name: Exercise the checkout as a downstream Go consumer
+        run: python3 scripts/ci/release.py
+      - name: Check the framework against published modules
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci/release.py --published
+      - name: Verify the published tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: python3 scripts/ci/release.py --tag="$GITHUB_REF_NAME"

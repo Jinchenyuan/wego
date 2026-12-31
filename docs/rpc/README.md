@@ -43,7 +43,8 @@ it. The first RPC version targeted by the root `go.mod` is `v0.1.0`, with Git
 tag `rpc/v0.1.0`. Consumers use `github.com/Jinchenyuan/wego/rpc@v0.1.0`
 after that tag is published. For subsequent releases, update the RPC
 requirement in the root and comparison modules and test an external consumer
-without local replacements.
+without local replacements. See the [CI and release checks](../guides/ci.md)
+for the automated consumer test.
 
 ## Wego RPC with Mesa
 
