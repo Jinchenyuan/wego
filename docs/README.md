@@ -5,6 +5,7 @@ in the guides assume the repository root unless a command changes directories.
 
 | Task | Guide |
 | --- | --- |
+| Review the first framework release | [v0.1.0 release notes (unreleased)](releases/v0.1.0.md) |
 | Understand startup, readiness and shutdown | [Mesa architecture](architecture/README.md) |
 | Configure dependencies and tracing | [Configuration and telemetry](guides/configuration.md) |
 | Generate a proxy and call a provider | [Wego RPC with Mesa and standalone clients](rpc/README.md) |

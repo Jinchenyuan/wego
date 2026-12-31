@@ -3,6 +3,8 @@
 Report vulnerabilities privately through GitHub Security Advisories. Do not
 include credentials, tokens, payloads, or personal data in public issues.
 
-Only the latest v1 minor release receives security fixes. Applications using
-Wego must keep credentials out of source control and avoid emitting them in
-logs and metrics.
+For a pre-v1 report, include the affected module path, version or commit,
+and Go version. Framework, RPC, Messaging and Scheduler versions can differ.
+Once v1 is available, only the latest v1 minor release receives security fixes.
+
+Keep credentials out of source control, logs, metrics and traces.

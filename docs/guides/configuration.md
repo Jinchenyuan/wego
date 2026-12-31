@@ -10,7 +10,7 @@ and build Mesa options. The example adds Redis using
 ```go
 cfg := wego.Config{
 	Profile: wego.Profile{Name: "orders"},
-	HTTP:    wego.HTTPConfig{Port: 8080},
+	HTTP:    wego.HTTPConfig{Host: "127.0.0.1", Port: 8080, MaxConcurrentRequests: 256},
 }
 opts, err := cfg.Options()
 if err != nil {
@@ -28,6 +28,24 @@ slice. A blank telemetry service name falls back to the final profile name.
 
 Validation can report several fields at once. Use `var field *wego.ConfigError`
 and `errors.As(err, &field)` to inspect the first invalid field.
+
+## Production defaults
+
+| Setting | Default and deployment guidance |
+| --- | --- |
+| HTTP listener | Disabled until a positive port is configured. An empty host binds all interfaces. Set `Host: "127.0.0.1"` for a local proxy. |
+| HTTP limits | 1 MiB maximum header setting, 10 MiB body, 5 s header read, 15 s read, 30 s write, 60 s idle and 30 s cooperative request timeout. Choose a shorter request deadline than the write timeout. |
+| HTTP concurrency | Unlimited by default. Set a positive `MaxConcurrentRequests` based on downstream capacity. Keep the built-in probes and metrics on a restricted network. |
+| RPC | A provider defaults to loopback and an ephemeral port. Configure a registry or etcd for Mesa RPC and register a contract before startup. |
+| Logging | Mesa defaults to Info. `Config.LogLevel` accepts debug, info, warn, error and fatal, ignoring case and surrounding spaces. Use `WithLogLevel(logger.Debug)` for explicit debug logging. |
+| Sampling | Zero selects 10% for successful HTTP access logs and 10% for locally sampled traces. Use `DisableAccessLog` or leave `Telemetry.Enabled` false to disable the respective feature. |
+| Shutdown | A shared 30 s grace period. Give the process time to drain before the deployment system terminates it. |
+
+Use `wego.ValidateOptions` after adding all resources, servers and RPC
+options. In particular, nil server implementations, nil RPC options, nil
+etcd dial options and invalid sampling rates fail before connections open.
+If application setup fails after `New` succeeds, call `Shutdown` even when
+`Run` has never started.
 
 ## Scheduler configuration
 
@@ -98,7 +116,9 @@ mesa, err := wego.New(opts...)
 
 The default `/metrics` endpoint remains available and includes bounded-label
 request, database and Redis counters and duration summaries.
-Telemetry never records request bodies, message payloads, credentials or user IDs.
+PostgreSQL query and Redis dial failures set an error status without copying
+driver error text into spans. Keep credentials and personal data out of
+resource names, custom labels, request IDs and application log messages.
 
 ## Application configuration
 

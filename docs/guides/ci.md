@@ -54,7 +54,8 @@ go test -race -count=1 ./integration/messaging/redis ./benchmarks/messaging ./in
 
 Use Python 3.9+, Git and Go. The checker creates a temporary application
 and module cache with no workspace or application-level replacements.
-It checks module paths and version pins, compiles the integrations,
+It checks module paths and version pins, runs the README Quick start and
+checks for `accepted` on standard output, compiles the integrations,
 runs Messaging and Scheduler in memory, generates and compiles an RPC
 client, and verifies the selected module versions and checksums.
 

@@ -61,6 +61,20 @@ exempts its built-in health and metrics routes. Standalone servers can use
 `http.WithHost(net.ParseIP("::1"))` and `http.WithMaxConcurrentRequests(n)`.
 Create a new server after stopping a successfully started instance.
 
+Gin uses the direct peer for `ClientIP()` by default. If a reverse proxy
+overwrites forwarded headers, configure only that proxy's addresses before
+starting the server. Replace the example address with your actual proxy IP.
+
+```go
+if err := server.GetEngine().SetTrustedProxies([]string{"192.0.2.10"}); err != nil {
+    return err
+}
+```
+
+Mesa registers its health and metrics routes before application middleware.
+Limit public ingress to business routes. HTTP panic logs contain the route
+template and stack trace and omit the raw path and panic value.
+
 Request timeouts are cooperative. Pass the request context to downstream
 operations and return promptly on cancellation. Leave the write timeout
 longer than the request timeout so a 504 response can reach the client.

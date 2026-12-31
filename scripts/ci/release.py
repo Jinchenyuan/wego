@@ -70,6 +70,22 @@ def package(proxy, name, version, files, boundaries):
                 archive.write(ROOT / path, f"{name}@{version}/{path.relative_to(directory)}")
 
 
+def check_quick_start(consumer, env):
+    # Run the documented source so stale imports and example output fail CI.
+    readme = (ROOT / "readme.md").read_text(encoding="utf-8")
+    section = readme.partition("\n## Quick start\n")[2].partition("\n## ")[0]
+    example = re.search(r"^```go\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
+    if not example:
+        raise SystemExit("Missing Go example in README Quick start")
+    app = consumer / "orders"
+    app.mkdir()
+    (app / "main.go").write_text(example[1], encoding="utf-8")
+    actual = output("go", "run", "-mod=mod", "./orders", cwd=consumer, env=env)
+    if actual != "accepted":
+        raise SystemExit(f"README Quick start returned {actual!r}, expected 'accepted'")
+    print("README Quick start:", actual, flush=True)
+
+
 def check(work, versions, local, files, boundaries):
     consumer = work / "consumer"
     consumer.mkdir()
@@ -101,6 +117,7 @@ def check(work, versions, local, files, boundaries):
         subprocess.run(["go", *args], cwd=consumer, env=env, check=True)
 
     if target == WEGO:
+        check_quick_start(consumer, env)
         go("build", "-mod=mod", *versions, WEGO + "/integration/...")
         go("run", "-mod=mod", WEGO + "/examples/messaging")
         go("run", "-mod=mod", WEGO + "/examples/scheduler", "memory")

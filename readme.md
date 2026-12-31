@@ -20,12 +20,21 @@ The [Wego RPC module](rpc/README.md#standalone-module) includes the client, serv
 
 ## Install
 
-Use Go 1.26 or later. To run the Quick start below, install the framework
-and its example contracts from the main branch.
+Use **Go 1.26 or later**. The framework's first root release, v0.1.0, is
+[in preparation](docs/releases/v0.1.0.md). Until the root tag is available,
+start a new application with the development branch.
 
 ```sh
+mkdir wego-orders
+cd wego-orders
+go mod init example.org/orders
 go get github.com/Jinchenyuan/wego@main
+go list -m github.com/Jinchenyuan/wego
 ```
+
+Go records a pseudo-version for the selected commit. A proxy can cache an
+older branch tip. For a specific revision, replace `@main` with `@` followed
+by the commit hash. Commit the application's `go.mod` and `go.sum`.
 
 For standalone task scheduling, install [Wego Scheduler](scheduler/README.md#install).
 The core includes the memory store. Add PostgreSQL persistence or
@@ -46,7 +55,7 @@ For an RPC-only application, install the standalone module instead. The
 generator runs at the version selected by your application.
 
 ```sh
-go get github.com/Jinchenyuan/wego/rpc@main
+go get github.com/Jinchenyuan/wego/rpc@v0.1.0
 go run github.com/Jinchenyuan/wego/rpc/cmd/wego-gen -help
 ```
 
@@ -55,9 +64,10 @@ for using an unpublished checkout or upgrading from the single-module layout.
 
 ## Quick start
 
-Save this as `main.go` in your application module. Run `go run .` to start a
-loopback server, look up an order and print `accepted`. The example uses the
-[generated Orders contract](examples/remote/orders.go) without external services.
+Save this as `main.go` in the application module created above. It starts a
+loopback RPC server, looks up an order using the [generated Orders
+contract](examples/remote/orders.go), then closes the connection and server.
+No external services are required.
 
 ```go
 package main
@@ -93,6 +103,23 @@ func check(err error) {
     }
 }
 ```
+
+Run the application. It should print `accepted` and exit.
+
+```sh
+go mod tidy
+go run .
+```
+
+To try Mesa with an in-memory stream, run the following command from the
+same application. It should print `processed order-42`.
+
+```sh
+go run -mod=mod github.com/Jinchenyuan/wego/examples/messaging
+```
+
+For a production deployment, review the [configuration defaults](docs/guides/configuration.md)
+and [HTTP proxy and listener settings](docs/guides/http.md#production-baseline).
 
 From a checkout of this repository, try both RPC examples.
 
@@ -156,6 +183,7 @@ Wego RPC reached 207,553 QPS with four connections, close to Kitex's 205,984 QPS
 
 ## Explore Wego
 
+- [Changelog](CHANGELOG.md) and [CI and release checks](docs/guides/ci.md)
 - [Documentation](docs/README.md) and [Mesa lifecycle](docs/architecture/README.md)
 - [Generate a service proxy](docs/rpc/README.md) and [RPC reference](rpc/README.md)
 - [Examples](examples/README.md) and [local infrastructure](deploy/README.md)
