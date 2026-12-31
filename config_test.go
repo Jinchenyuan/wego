@@ -60,6 +60,7 @@ func TestConfigValidationParity(t *testing.T) {
 		cfg   Config
 		opt   Options
 	}{
+		{"shutdown_timeout", Config{ShutdownTimeout: -1}, WithShutdownTimeout(-1)},
 		{"http.port", Config{HTTP: badHTTP}, WithHTTPConfig(badHTTP)},
 		{"http.port", Config{HTTP: badHTTP}, WithHttpPort(-1)},
 		{"http.request_timeout", Config{HTTP: HTTPConfig{RequestTimeout: -1}}, WithHTTPConfig(HTTPConfig{RequestTimeout: -1})},
@@ -186,5 +187,25 @@ func TestMesaEtcdTLS(t *testing.T) {
 	}
 	if clientCtx.Err() == nil || cfg.Context.Err() != nil {
 		t.Fatal("Mesa must close the shared client without canceling its parent")
+	}
+}
+
+func TestShutdownTimeoutConfig(t *testing.T) {
+	for _, d := range []time.Duration{0, 3 * time.Second} {
+		opts, err := (Config{ShutdownTimeout: d}).Options()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := prepareOptions(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := d
+		if want == 0 {
+			want = 30 * time.Second
+		}
+		if got.shutdownTimeout != want {
+			t.Fatalf("timeout=%s, want %s", got.shutdownTimeout, want)
+		}
 	}
 }

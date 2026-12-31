@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Jinchenyuan/wego/transport"
 )
 
 type shutdownProbe struct {
@@ -116,5 +118,130 @@ func TestShutdownBlockedStopKeepsResources(t *testing.T) {
 	case <-closed:
 	default:
 		t.Fatal("missing cleanup")
+	}
+}
+
+func TestMesaGracePeriod(t *testing.T) {
+	for _, mode := range []string{"shutdown", "parent", "rollback"} {
+		t.Run(mode, func(t *testing.T) {
+			blocked := make(chan struct{})
+			defer close(blocked)
+			server := &lifecycleServer{stopWait: blocked}
+			servers := []transport.Server{server}
+			failure := errors.New("failed startup")
+			if mode == "rollback" {
+				servers = append(servers, &lifecycleServer{startErr: failure})
+			}
+			m, err := New(WithShutdownTimeout(20*time.Millisecond), WithServers(servers...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			run := make(chan error, 1)
+			go func() { run <- m.Run(ctx) }()
+			timeout := time.After(2 * time.Second)
+			if mode != "rollback" {
+				for m.State() != StateRunning {
+					select {
+					case <-timeout:
+						t.Fatal("not running")
+					case err := <-run:
+						t.Fatal(err)
+					case <-time.After(time.Millisecond):
+					}
+				}
+				if err := m.Run(ctx); !errors.Is(err, ErrRuntimeStarted) {
+					t.Fatal(err)
+				}
+				if mode == "parent" {
+					cancel()
+				} else {
+					go func() { _ = m.Shutdown(context.Background()) }()
+				}
+			}
+			select {
+			case err := <-run:
+				if !errors.Is(err, context.DeadlineExceeded) || (mode == "rollback" && !errors.Is(err, failure)) {
+					t.Fatal(err)
+				}
+			case <-timeout:
+				t.Fatal("no shutdown deadline")
+			}
+			if err := m.Shutdown(t.Context()); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, failure) {
+				t.Fatal(err)
+			}
+			if server.stopped.Load() != 1 || m.State() != StateStopped {
+				t.Fatal("did not finish rollback")
+			}
+			if err := m.Run(t.Context()); !errors.Is(err, ErrRuntimeStarted) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+type drainingProbe struct {
+	shutdownProbe
+	waiting chan struct{}
+	release chan struct{}
+	err     error
+}
+
+func (p *drainingProbe) Wait(ctx context.Context) error {
+	close(p.waiting)
+	select {
+	case <-p.release:
+		return p.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestShutdownWaitsForAllWorkers(t *testing.T) {
+	m, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	cleanupErr := errors.New("cleanup")
+	if err := m.OnCleanup(func() error { close(closed); return cleanupErr }); err != nil {
+		t.Fatal(err)
+	}
+	var workers []*drainingProbe
+	for _, name := range []string{"one", "two"} {
+		p := &drainingProbe{
+			shutdownProbe: shutdownProbe{name, func(ctx context.Context) error { return ctx.Err() }},
+			waiting:       make(chan struct{}), release: make(chan struct{}), err: errors.New(name),
+		}
+		if err := m.RegisterComponent(p); err != nil {
+			t.Fatal(err)
+		}
+		workers = append(workers, p)
+	}
+	done := runMesa(t, m)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.Shutdown(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for _, p := range workers {
+		select {
+		case <-p.waiting:
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing Wait", p.name)
+		}
+		select {
+		case <-closed:
+			t.Fatal("early resource close")
+		default:
+		}
+		close(p.release)
+	}
+	err = <-done
+	for _, want := range []error{context.Canceled, workers[0].err, workers[1].err, cleanupErr} {
+		if !errors.Is(err, want) {
+			t.Fatalf("missing %v in %v", want, err)
+		}
 	}
 }

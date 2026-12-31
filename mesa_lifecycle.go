@@ -22,9 +22,7 @@ type stopper interface{ Stop(context.Context) error }
 
 // Components that continue cleanup after a Stop timeout expose Wait so Mesa
 // can keep shared resources alive until their workers have exited.
-type drainingComponent interface {
-	Component
-	stopper
+type waiter interface {
 	Wait(context.Context) error
 }
 
@@ -47,6 +45,7 @@ func (m *Mesa) Run(ctx context.Context) error {
 	defer stopSignals()
 	runCtx, cancel := context.WithCancel(signalCtx)
 	m.runtimeCancel = cancel
+	m.startup.Add(1)
 	m.state = StateStarting
 	m.runtimeMu.Unlock()
 
@@ -55,23 +54,34 @@ func (m *Mesa) Run(ctx context.Context) error {
 	if startErr == nil {
 		startErr = runCtx.Err()
 	}
+	if startErr == nil && m.state == StateStopping {
+		// Shutdown won the lock before it could signal the run context.
+		startErr = context.Canceled
+	}
+	if startErr == nil {
+		m.state = StateRunning
+	}
+	m.runtimeMu.Unlock()
+	m.startup.Done()
+
+	if startErr == nil {
+		<-runCtx.Done()
+	}
+	// Run owns the lifetime of resources even after the grace period ends.
+	// Only Run reports startup failures, including an interrupted Start.
+	m.beginShutdown(context.Background())
+	<-m.shutdownDone
 	if startErr != nil {
-		m.state = StateStopping
-		m.runtimeMu.Unlock()
-		cancel()
-		if err := m.finishShutdown(context.Background()); err != nil {
-			return errors.Join(startErr, err)
+		if m.shutdownErr != nil {
+			return errors.Join(startErr, m.shutdownErr)
 		}
 		return startErr
 	}
-	m.state = StateRunning
-	m.runtimeMu.Unlock()
-	<-runCtx.Done()
-	return m.Shutdown(context.Background())
+	return m.shutdownErr
 }
 
 // Registration is frozen at StateStarting. Run alone owns the list of
-// successful starts until it publishes StateRunning or rolls back.
+// successful starts until it signals startup completion.
 func (m *Mesa) start(ctx context.Context) error {
 	for _, srv := range m.servers {
 		if err := ctx.Err(); err != nil {
@@ -103,81 +113,74 @@ func (m *Mesa) start(ctx context.Context) error {
 	return nil
 }
 
+// Shutdown starts cleanup once. The first caller sets the shared grace period.
+// Other callers may bound their own wait without changing that period. After
+// a timeout, call Shutdown again to wait for the final cleanup result.
 func (m *Mesa) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	m.runtimeMu.Lock()
-	switch m.state {
-	case StateStopped:
-		err := m.shutdownErr
-		m.runtimeMu.Unlock()
-		return err
-	case StateStarting, StateStopping:
-		// Only Run can safely roll back an in-progress Start.
-		if m.state == StateStarting {
-			m.runtimeCancel()
-		}
-		done := m.shutdownDone
-		m.runtimeMu.Unlock()
+	wait := m.beginShutdown(ctx)
+	select {
+	case <-m.shutdownDone:
+		return m.shutdownErr
+	case <-wait.Done():
+		// Prefer an already published result, even for an expired caller.
 		select {
-		case <-done:
+		case <-m.shutdownDone:
 			return m.shutdownErr
-		case <-ctx.Done():
-			return ctx.Err()
+		default:
+			return wait.Err()
 		}
 	}
-	m.state = StateStopping
-	cancel := m.runtimeCancel
-	m.runtimeMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return m.finishShutdown(ctx)
 }
 
-// Only the caller that transitioned to StateStopping executes cleanup.
-// A startup failure is reported by Run, not by subsequent Shutdown calls.
-func (m *Mesa) finishShutdown(ctx context.Context) error {
+func (m *Mesa) beginShutdown(ctx context.Context) context.Context {
+	m.runtimeMu.Lock()
+	if m.state == StateStopping || m.state == StateStopped {
+		m.runtimeMu.Unlock()
+		return ctx
+	}
+	m.state = StateStopping
+	stopCtx, cancel := context.WithTimeout(ctx, m.opts.shutdownTimeout)
+	stopRun := m.runtimeCancel
+	m.runtimeMu.Unlock()
+
+	if stopRun != nil {
+		stopRun()
+	}
+	go func() {
+		defer cancel()
+		// Start may still be publishing successful starts. Its context has
+		// already been canceled, but an uncooperative Start can take longer.
+		m.startup.Wait()
+		m.finishShutdown(stopCtx)
+	}()
+	return stopCtx
+}
+
+// Graceful stops run in reverse order. Once the budget expires, signal
+// every remaining stopper without waiting for a blocked callback. Join
+// all of them before detaching the resources they may still be using.
+func (m *Mesa) finishShutdown(ctx context.Context) {
 	var result error
-	var draining []drainingComponent
+	var pending []<-chan error
 	for i := len(m.started) - 1; i >= 0; i-- {
 		s := m.started[i]
-		// Signal forced cancellation even if an earlier stop used the budget.
-		component, canDrain := s.(drainingComponent)
-		if ctx.Err() != nil && !canDrain && s != m.native && s != m.httpServer {
-			continue
-		}
-		if err := s.Stop(ctx); err != nil {
+		stopped := make(chan error, 1)
+		go func() { stopped <- m.stop(ctx, s) }()
+		select {
+		case err := <-stopped:
 			result = errors.Join(result, err)
-			if canDrain && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-				draining = append(draining, component)
-			}
-			if s == m.httpServer && ctx.Err() != nil {
-				// Shutdown stops accepting connections but leaves active
-				// requests running when the drain deadline expires.
-				result = errors.Join(result, m.httpServer.Close())
-			}
+		case <-ctx.Done():
+			pending = append(pending, stopped)
 		}
 	}
 	m.started = nil
-	if len(draining) != 0 {
-		go func(result error) {
-			background := context.WithoutCancel(ctx)
-			for _, component := range draining {
-				result = errors.Join(result, component.Wait(background))
-			}
-			m.completeShutdown(background, result)
-		}(result)
-		return result
+	for _, stopped := range pending {
+		result = errors.Join(result, <-stopped)
 	}
-	return m.completeShutdown(ctx, result)
-}
-
-func (m *Mesa) completeShutdown(ctx context.Context, result error) error {
-	if err := m.releaseResources(ctx); err != nil {
-		result = errors.Join(result, err)
-	}
+	result = errors.Join(result, m.releaseResources(ctx))
 	if err := ctx.Err(); err != nil && !errors.Is(result, err) {
 		result = errors.Join(result, err)
 	}
@@ -187,5 +190,17 @@ func (m *Mesa) completeShutdown(ctx context.Context, result error) error {
 	m.state = StateStopped
 	close(m.shutdownDone)
 	m.runtimeMu.Unlock()
-	return result
+}
+
+func (m *Mesa) stop(ctx context.Context, s stopper) error {
+	err := s.Stop(ctx)
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		if w, ok := s.(waiter); ok {
+			return errors.Join(err, w.Wait(context.WithoutCancel(ctx)))
+		}
+		if s == m.httpServer {
+			return errors.Join(err, m.httpServer.Close())
+		}
+	}
+	return err
 }

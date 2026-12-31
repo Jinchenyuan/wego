@@ -15,12 +15,13 @@ import (
 // Config is the validated, typed configuration surface for a Mesa runtime.
 // Loading files, environment variables, and secrets remains the application's responsibility.
 type Config struct {
-	Profile   Profile
-	LogLevel  string
-	Telemetry telemetry.Config
-	HTTP      HTTPConfig
-	RPC       RPCConfig
-	Etcd      clientv3.Config
+	ShutdownTimeout time.Duration
+	Profile         Profile
+	LogLevel        string
+	Telemetry       telemetry.Config
+	HTTP            HTTPConfig
+	RPC             RPCConfig
+	Etcd            clientv3.Config
 }
 
 // ConfigError identifies an invalid configuration field.
@@ -34,16 +35,20 @@ func (e *ConfigError) Error() string { return fmt.Sprintf("config %s: %s", e.Fie
 // prepare validates the final option values before New changes global state
 // or opens any resources. A registry can be supplied after Config.Options.
 func (o *options) prepare() error {
+	if o.shutdownTimeout == 0 {
+		o.shutdownTimeout = 30 * time.Second
+	}
 	o.HTTPConfig.Port = o.HttpPort
 	if strings.TrimSpace(o.Telemetry.ServiceName) == "" {
 		o.Telemetry.ServiceName = strings.TrimSpace(o.profile.Name)
 	}
 	cfg := Config{
-		Profile:   o.profile,
-		Telemetry: o.Telemetry,
-		HTTP:      o.HTTPConfig,
-		RPC:       o.rpc,
-		Etcd:      o.EtcdConfig,
+		ShutdownTimeout: o.shutdownTimeout,
+		Profile:         o.profile,
+		Telemetry:       o.Telemetry,
+		HTTP:            o.HTTPConfig,
+		RPC:             o.rpc,
+		Etcd:            o.EtcdConfig,
 	}
 	result := errors.Join(cfg.Validate(), o.validateExtensions())
 	if o.registrySet {
@@ -99,6 +104,7 @@ func (c Config) Validate() error {
 			invalid(field, "must not be negative")
 		}
 	}
+	duration("shutdown_timeout", c.ShutdownTimeout)
 	duration("http.read_header_timeout", c.HTTP.ReadHeaderTimeout)
 	duration("http.read_timeout", c.HTTP.ReadTimeout)
 	duration("http.write_timeout", c.HTTP.WriteTimeout)
@@ -137,6 +143,7 @@ func (c Config) Options() ([]Options, error) {
 	}
 	return []Options{
 		WithProfile(c.Profile),
+		WithShutdownTimeout(c.ShutdownTimeout),
 		WithLogLevel(logger.ParseLevel(c.LogLevel)),
 		WithTelemetry(c.Telemetry),
 		WithHTTPConfig(c.HTTP),

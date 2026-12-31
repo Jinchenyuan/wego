@@ -31,8 +31,9 @@ type Profile struct {
 }
 
 type options struct {
-	LogLevel  logger.Level
-	Telemetry telemetry.Config
+	shutdownTimeout time.Duration
+	LogLevel        logger.Level
+	Telemetry       telemetry.Config
 
 	HttpPort   int
 	HTTPConfig HTTPConfig
@@ -51,6 +52,12 @@ type options struct {
 	routingTelemetry bool
 
 	profile Profile
+}
+
+// WithShutdownTimeout bounds graceful shutdown, including startup rollback.
+// Zero uses 30 seconds. A shorter Shutdown context takes precedence.
+func WithShutdownTimeout(d time.Duration) Options {
+	return func(o *options) { o.shutdownTimeout = d }
 }
 
 func WithProfile(p Profile) Options {

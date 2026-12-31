@@ -24,6 +24,7 @@ type Mesa struct {
 	runtimeMu      sync.RWMutex
 	state          RuntimeState
 	httpServer     *httptransport.Server
+	startup        sync.WaitGroup // incremented under runtimeMu before publishing StateStarting
 	started        []stopper
 	resources      []cleanup
 	handles        map[string]Resource
