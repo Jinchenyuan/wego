@@ -2,17 +2,20 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  GOWORK: 'off'
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        go: ['1.26.x', '1.27.x']
         module: ['.', 'rpc', 'messaging', 'messaging/observe', 'scheduler', 'scheduler/observe']
-    env:
-      GOWORK: 'off'
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -20,27 +23,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
+          go-version: ${{ matrix.go }}
           check-latest: true
           cache: true
           cache-dependency-path: |
-            go.sum
-            rpc/go.sum
-            scheduler/go.mod
-            scheduler/observe/go.sum
-            messaging/go.mod
-            messaging/observe/go.sum
-            messaging/stream/redis/go.sum
-      - if: matrix.module == '.'
+            **/go.mod
+            **/go.sum
+      - if: matrix.module == '.' && matrix.go == '1.26.x'
         run: test -z "$(gofmt -l .)"
-      - run: go mod tidy -diff
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -race ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci/test-modules.sh"
+      - if: matrix.go == '1.26.x'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   redis-stream:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
     services:
       redis:
         image: redis:7.4.0
@@ -52,8 +53,8 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      GOWORK: 'off'
       WEGO_REDIS_ADDR: 127.0.0.1:6379
+      WEGO_REDIS_TEST_ADDR: 127.0.0.1:6379
     defaults:
       run:
         working-directory: messaging/stream/redis
@@ -61,29 +62,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
+          go-version: ${{ matrix.go }}
           check-latest: true
           cache: true
           cache-dependency-path: |
-            go.sum
-            rpc/go.sum
-            scheduler/go.mod
-            scheduler/observe/go.sum
-            messaging/go.mod
-            messaging/observe/go.sum
-            messaging/stream/redis/go.sum
-      - run: go mod tidy -diff
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
+            **/go.mod
+            **/go.sum
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci/test-modules.sh"
+      - run: go test -race -count=1 -tags=integration -run '^TestMesaRedisResource$' ./integration
+        working-directory: .
       - run: go test -race -count=1 ./integration/messaging/redis ./benchmarks/messaging
         working-directory: .
-      - run: bash benchmarks/messaging/run.sh smoke
+      - if: matrix.go == '1.26.x'
+        run: bash benchmarks/messaging/run.sh smoke
         working-directory: .
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - if: matrix.go == '1.26.x'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   postgres-scheduler:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
     services:
       postgres:
         image: postgres:15
@@ -98,7 +100,6 @@ jobs:
           --health-timeout 3s
           --health-retries 15
     env:
-      GOWORK: 'off'
       WEGO_POSTGRES_TEST_DSN: postgres://postgres:wego_test@127.0.0.1:5432/wego_scheduler?sslmode=disable
     defaults:
       run:
@@ -107,21 +108,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
+          go-version: ${{ matrix.go }}
           check-latest: true
           cache: true
           cache-dependency-path: |
-            go.sum
-            rpc/go.sum
-            scheduler/go.mod
-            scheduler/observe/go.sum
-            scheduler/store/postgres/go.sum
-      - run: go mod tidy -diff
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
+            **/go.mod
+            **/go.sum
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci/test-modules.sh"
+      - run: go test -race -count=1 -tags=integration -run '^TestMesaPostgresResource$' ./integration
+        working-directory: .
       - run: go test -race -count=1 ./integration/scheduler/...
         working-directory: .
-      - run: bash benchmarks/scheduler/run.sh smoke
+      - if: matrix.go == '1.26.x'
+        run: bash benchmarks/scheduler/run.sh smoke
         working-directory: .
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - if: matrix.go == '1.26.x'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  etcd-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache-dependency-path: |
+            **/go.mod
+            **/go.sum
+      - name: Exercise registration, discovery and Mesa against isolated etcd
+        run: bash scripts/ci/test-etcd.sh
