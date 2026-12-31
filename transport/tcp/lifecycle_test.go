@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,5 +114,137 @@ func TestListenerFailure(t *testing.T) {
 	defer cancel()
 	if err := s.Wait(ctx); !errors.Is(err, net.ErrClosed) {
 		t.Fatal(err)
+	}
+}
+
+func TestCapacityRecovery(t *testing.T) {
+	if err := NewTCPServer(WithMaxConnections(-1), WithHandler(func(context.Context, net.Conn) {})).Start(t.Context()); err == nil {
+		t.Fatal("negative limit")
+	}
+	entered := make(chan struct{}, 2)
+	s := NewTCPServer(WithHost(net.IPv4(127, 0, 0, 1)), WithMaxConnections(1), WithHandler(func(ctx context.Context, c net.Conn) {
+		entered <- struct{}{}
+		_, _ = c.Read(make([]byte, 1))
+	}))
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop(t.Context())
+	first := dial(t, s)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("no handler")
+	}
+	if s.ActiveConnections() != 1 {
+		t.Fatal(s.ActiveConnections())
+	}
+	if _, err := dial(t, s).Read(make([]byte, 1)); err == nil || isTimeout(err) {
+		t.Fatal("connection not rejected", err)
+	}
+	first.Close()
+	for until := time.Now().Add(time.Second); s.ActiveConnections() != 0; {
+		if time.Now().After(until) {
+			t.Fatal("capacity not released")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	dial(t, s)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("slot not reused")
+	}
+}
+
+func TestGracefulFinalWrite(t *testing.T) {
+	entered := make(chan struct{})
+	s := NewTCPServer(WithHost(net.IPv4(127, 0, 0, 1)), WithHandler(func(ctx context.Context, c net.Conn) {
+		close(entered)
+		_, _ = c.Read(make([]byte, 1))
+		<-ctx.Done()
+		_, _ = c.Write([]byte("bye"))
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	addr := s.Addr().String()
+	c := dial(t, s)
+	<-entered
+	cancel()
+	buf := make([]byte, 3)
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "bye" {
+		t.Fatal("final write", err)
+	}
+	wait, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := s.Stop(wait); err != nil {
+		t.Fatal(err)
+	}
+	if s.ActiveConnections() != 0 {
+		t.Fatal(s.ActiveConnections())
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.Close()
+}
+
+func TestConcurrentTCPStop(t *testing.T) {
+	const count = 64
+	entered := make(chan struct{}, count)
+	s := NewTCPServer(WithHost(net.IPv4(127, 0, 0, 1)), WithHandler(func(ctx context.Context, c net.Conn) {
+		entered <- struct{}{}
+		<-ctx.Done()
+	}))
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	addr := s.Addr().String()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var clients sync.WaitGroup
+	for range count {
+		clients.Go(func() {
+			c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			_ = c.SetReadDeadline(time.Now().Add(4 * time.Second))
+			if _, err := c.Read(make([]byte, 1)); err == nil || isTimeout(err) {
+				t.Error("socket did not close", err)
+			}
+		})
+	}
+	for range count {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if s.ActiveConnections() != count {
+		t.Fatal(s.ActiveConnections())
+	}
+	var stops sync.WaitGroup
+	for range 8 {
+		stops.Go(func() {
+			if err := s.Stop(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	stops.Wait()
+	clients.Wait()
+	if s.ActiveConnections() != 0 || s.Addr() != nil {
+		t.Fatal("connections or listener left open")
 	}
 }

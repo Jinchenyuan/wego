@@ -10,13 +10,14 @@ import (
 type Options func(o *options)
 
 type options struct {
-	Host         net.IP
-	Port         int
-	Type         transport.NetType
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
-	Handler      Handler
+	Host           net.IP
+	MaxConnections int
+	Port           int
+	Type           transport.NetType
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	Handler        Handler
 }
 
 func WithType(typ transport.NetType) Options {
@@ -59,4 +60,9 @@ func WithHandler(handler Handler) Options {
 	return func(o *options) {
 		o.Handler = handler
 	}
+}
+
+// WithMaxConnections bounds concurrent handlers. Zero allows unlimited connections.
+func WithMaxConnections(n int) Options {
+	return func(o *options) { o.MaxConnections = n }
 }

@@ -57,6 +57,13 @@ func (s *Server) Addr() net.Addr {
 	return s.listener.Addr()
 }
 
+// ActiveConnections counts admitted connections until the handler exits.
+func (s *Server) ActiveConnections() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.conns)
+}
+
 func (s *Server) GetType() transport.NetType { return s.opts.Type }
 
 func (s *Server) Start(ctx context.Context) error {
@@ -64,6 +71,9 @@ func (s *Server) Start(ctx context.Context) error {
 	defer s.mu.Unlock()
 	if s.done != nil {
 		return ErrServerStarted
+	}
+	if s.opts.MaxConnections < 0 {
+		return errors.New("negative TCP connection limit")
 	}
 	if s.handler == nil {
 		return ErrHandlerRequired
@@ -79,14 +89,26 @@ func (s *Server) Start(ctx context.Context) error {
 	s.listener = listener
 	s.done = make(chan struct{})
 	s.cancel = cancel
-	s.unwatch = context.AfterFunc(ctx, s.shutdown)
+	s.unwatch = context.AfterFunc(ctx, func() { s.shutdown() })
 	go s.acceptLoop(run, listener)
 	return nil
 }
 
+// Stop cancels handlers, wakes readers and lets handlers finish writing.
+// At the deadline it closes outstanding sockets. Wait joins remaining work.
 func (s *Server) Stop(ctx context.Context) error {
-	s.shutdown()
-	return s.Wait(ctx)
+	if !s.shutdown() {
+		return nil
+	}
+	err := s.Wait(ctx)
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		s.mu.Lock()
+		for c := range s.conns {
+			_ = c.Close()
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // Wait observes the end of the accept loop and all handlers. It never
@@ -111,11 +133,13 @@ func (s *Server) Wait(ctx context.Context) error {
 	}
 }
 
-func (s *Server) shutdown() {
+// shutdown reports whether the server has ever started. A concurrent first
+// Start after a no-op Stop must not cause that Stop to wait on a new run.
+func (s *Server) shutdown() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listener == nil {
-		return
+		return s.done != nil
 	}
 	s.unwatch()
 	s.cancel()
@@ -123,9 +147,11 @@ func (s *Server) shutdown() {
 		s.result = errors.Join(s.result, err)
 	}
 	s.listener = nil
+	// A half-close wakes a blocked Read but leaves the final Write possible.
 	for c := range s.conns {
-		_ = c.Close()
+		_ = c.CloseRead()
 	}
+	return true
 }
 
 func (s *Server) acceptLoop(ctx context.Context, listener *net.TCPListener) {
@@ -153,6 +179,12 @@ func (s *Server) acceptLoop(ctx context.Context, listener *net.TCPListener) {
 		if s.listener == nil || ctx.Err() != nil || handler == nil {
 			s.mu.Unlock()
 			conn.Close()
+			continue
+		}
+		if max := s.opts.MaxConnections; max > 0 && len(s.conns) >= max {
+			s.mu.Unlock()
+			conn.Close()
+			log.Printf("tcp connection rejected: limit %d reached", max)
 			continue
 		}
 		s.conns[conn] = struct{}{}
