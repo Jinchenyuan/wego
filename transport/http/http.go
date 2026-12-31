@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Jinchenyuan/wego/logger"
+	"github.com/Jinchenyuan/wego/middleware"
 	"github.com/Jinchenyuan/wego/transport"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/attribute"
@@ -22,12 +24,17 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+var ErrServerStarted = errors.New("http server already started")
+
 type Server struct {
 	*http.Server
-	auth     gin.HandlerFunc
-	opts     options
-	mu       sync.Mutex
-	listener net.Listener
+	auth      gin.HandlerFunc
+	opts      options
+	mu        sync.Mutex
+	listener  net.Listener
+	served    chan struct{}
+	stopWatch func() bool
+	serveErr  error
 }
 
 type requestTiming struct {
@@ -39,7 +46,12 @@ type requestTiming struct {
 const requestTimingKey = "wego_request_timing"
 
 func NewHTTPServer(opts ...Options) *Server {
-	o := options{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second, AccessLogSampleRate: 0.1, SlowRequestThreshold: time.Second}
+	o := options{
+		Type: transport.HTTP, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
+		MaxBodyBytes: 10 << 20, RequestTimeout: 30 * time.Second, AccessLogSampleRate: 0.1,
+		SlowRequestThreshold: time.Second,
+	}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -49,13 +61,21 @@ func NewHTTPServer(opts ...Options) *Server {
 	}
 
 	r := gin.New()
-	r.Use(recovery(), requestID())
+	r.Use(requestID())
 	if !o.DisableAccessLog {
 		r.Use(accessLog(o.AccessLogSampleRate, o.SlowRequestThreshold))
 	}
-	r.Use(telemetryMiddleware(o), requestLimits(o.MaxBodyBytes, o.RequestTimeout))
+	// Observe the final response, including recovered panics and rejected requests.
+	r.Use(telemetryMiddleware(o), recovery(), requestLimits(o.MaxBodyBytes, o.RequestTimeout))
+	if o.MaxConcurrentRequests > 0 {
+		r.Use(middleware.MaxConcurrent(o.MaxConcurrentRequests))
+	}
+	host := ""
+	if len(o.Host) > 0 {
+		host = o.Host.String()
+	}
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", o.Port),
+		Addr:              net.JoinHostPort(host, strconv.Itoa(o.Port)),
 		Handler:           r,
 		ReadHeaderTimeout: o.ReadHeaderTimeout,
 		ReadTimeout:       o.ReadTimeout,
@@ -80,7 +100,11 @@ func telemetryMiddleware(opts options) gin.HandlerFunc {
 		if opts.Telemetry != nil {
 			ctx = opts.Telemetry.Propagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
 		}
-		ctx, span := opts.Telemetry.Tracer("wego/transport/http").Start(ctx, c.Request.Method+" "+c.Request.URL.Path,
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched"
+		}
+		ctx, span := opts.Telemetry.Tracer("wego/transport/http").Start(ctx, c.Request.Method+" "+route,
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("http.request.method", c.Request.Method)),
 		)
@@ -88,12 +112,7 @@ func telemetryMiddleware(opts options) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 
-		route := c.FullPath()
-		if route == "" {
-			route = "unmatched"
-		}
 		status := c.Writer.Status()
-		span.SetName(c.Request.Method + " " + route)
 		span.SetAttributes(attribute.String("http.route", route), attribute.Int("http.response.status_code", status))
 		if status >= http.StatusInternalServerError {
 			span.SetStatus(codes.Error, http.StatusText(status))
@@ -116,30 +135,74 @@ func requestID() gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// limitedBody remembers a streaming overflow even if the handler discards
+// the read error. It never pre-reads or buffers the request.
+type limitedBody struct {
+	io.ReadCloser
+	overflow bool
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			b.overflow = true
+		}
+	}
+	return n, err
+}
+
+func abort(c *gin.Context, status int, message string) {
+	if c.Writer.Written() {
+		c.Abort()
+		return
+	}
+	c.AbortWithStatusJSON(status, gin.H{"error": message})
+}
+
 func requestLimits(maxBody int64, timeout time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		var body *limitedBody
 		if maxBody > 0 {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+			if c.Request.ContentLength > maxBody {
+				abort(c, http.StatusRequestEntityTooLarge, "request body too large")
+				return
+			}
+			if c.Request.Body != nil && c.Request.Body != http.NoBody {
+				body = &limitedBody{ReadCloser: http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)}
+				c.Request.Body = body
+			}
 		}
+		ctx := c.Request.Context()
 		if timeout > 0 {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
 			defer cancel()
 			c.Request = c.Request.WithContext(ctx)
 		}
 		c.Next()
+		if body != nil && body.overflow {
+			abort(c, http.StatusRequestEntityTooLarge, "request body too large")
+		} else if ctx.Err() == context.DeadlineExceeded {
+			abort(c, http.StatusGatewayTimeout, "request timeout")
+		}
 	}
 }
+
 func recovery() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if r := recover(); r != nil {
 				logger.GetLogger("http").ErrorContext(c.Request.Context(), "panic method=", c.Request.Method, " path=", c.Request.URL.Path, " error=", r, " stack=", string(debug.Stack()))
-				c.AbortWithStatus(http.StatusInternalServerError)
+				abort(c, http.StatusInternalServerError, "internal server error")
 			}
 		}()
 		c.Next()
 	}
 }
+
 func accessLog(successSampleRate float64, slowRequestThreshold time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		timing := &requestTiming{startedAt: time.Now()}
@@ -180,16 +243,7 @@ func (s *Server) RegisterRoute(method string, path string, handler gin.HandlerFu
 	if s.auth != nil {
 		handlers = append([]gin.HandlerFunc{s.auth}, handlers...)
 	}
-	switch method {
-	case http.MethodGet:
-		r.GET(path, handlers...)
-	case http.MethodPost:
-		r.POST(path, handlers...)
-	case http.MethodPut:
-		r.PUT(path, handlers...)
-	case http.MethodDelete:
-		r.DELETE(path, handlers...)
-	}
+	r.Handle(method, path, handlers...)
 }
 
 func (s *Server) GetEngine() *gin.Engine {
@@ -200,32 +254,46 @@ func (s *Server) GetType() transport.NetType {
 	return s.opts.Type
 }
 
+// Start binds once. A failed bind can be retried before a successful start.
 func (s *Server) Start(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.served != nil {
+		return ErrServerStarted
+	}
+	if s.opts.MaxConcurrentRequests < 0 {
+		return errors.New("negative HTTP concurrency limit")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", s.Addr)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
 	s.listener = listener
-	s.mu.Unlock()
+	s.served = make(chan struct{})
+	s.stopWatch = context.AfterFunc(ctx, func() { _ = s.Stop(context.Background()) })
 	go func() {
-		_ = s.Serve(listener)
+		defer close(s.served)
+		if err := s.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.serveErr = err
+		}
 	}()
-	context.AfterFunc(ctx, func() { _ = s.Stop(context.Background()) })
 	return nil
 }
 
 func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Lock()
-	listener := s.listener
+	if s.listener == nil {
+		s.mu.Unlock()
+		return nil
+	}
 	s.listener = nil
+	s.stopWatch()
 	s.mu.Unlock()
-	if listener == nil {
-		return nil
-	}
 	err := s.Shutdown(ctx)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	// Serve also closes a listener when Shutdown won the startup race.
+	<-s.served
+	return errors.Join(err, s.serveErr)
 }

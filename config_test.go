@@ -61,6 +61,8 @@ func TestConfigValidationParity(t *testing.T) {
 		opt   Options
 	}{
 		{"shutdown_timeout", Config{ShutdownTimeout: -1}, WithShutdownTimeout(-1)},
+		{"http.host", Config{HTTP: HTTPConfig{Host: "not-an-ip"}}, WithHTTPConfig(HTTPConfig{Host: "not-an-ip"})},
+		{"http.max_concurrent_requests", Config{HTTP: HTTPConfig{MaxConcurrentRequests: -1}}, WithHTTPConfig(HTTPConfig{MaxConcurrentRequests: -1})},
 		{"http.port", Config{HTTP: badHTTP}, WithHTTPConfig(badHTTP)},
 		{"http.port", Config{HTTP: badHTTP}, WithHttpPort(-1)},
 		{"http.request_timeout", Config{HTTP: HTTPConfig{RequestTimeout: -1}}, WithHTTPConfig(HTTPConfig{RequestTimeout: -1})},

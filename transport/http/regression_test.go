@@ -2,13 +2,14 @@ package http
 
 import (
 	"context"
-	"github.com/Jinchenyuan/wego/telemetry"
-	"github.com/gin-gonic/gin"
 	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jinchenyuan/wego/telemetry"
+	"github.com/gin-gonic/gin"
 )
 
 func TestBindingAndRoutes(t *testing.T) {

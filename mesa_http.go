@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/Jinchenyuan/wego/middleware"
 	"github.com/Jinchenyuan/wego/transport"
 	httptransport "github.com/Jinchenyuan/wego/transport/http"
 	"github.com/gin-gonic/gin"
@@ -15,7 +16,7 @@ func (m *Mesa) configureHTTP() {
 		return
 	}
 	m.httpServer = httptransport.NewHTTPServer(
-		httptransport.WithHost(net.ParseIP("0.0.0.0")),
+		httptransport.WithHost(net.ParseIP(cfg.Host)),
 		httptransport.WithPort(cfg.Port),
 		httptransport.WithType(transport.HTTP),
 		httptransport.WithTimeouts(cfg.ReadHeaderTimeout, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout),
@@ -27,6 +28,10 @@ func (m *Mesa) configureHTTP() {
 	)
 	m.httpServer.GetEngine().Use(m.trackHTTPHandler)
 	m.registerHealthRoutes(m.httpServer)
+	// Gin snapshots middleware on registration. Keep probes outside the budget.
+	if cfg.MaxConcurrentRequests > 0 {
+		m.httpServer.GetEngine().Use(middleware.MaxConcurrent(cfg.MaxConcurrentRequests))
+	}
 	m.servers = append(m.servers, m.httpServer)
 }
 

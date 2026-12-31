@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,5 +148,57 @@ func TestMesaHTTPDrain(t *testing.T) {
 			}
 			again.Close()
 		})
+	}
+}
+
+func TestMesaHTTPAdmission(t *testing.T) {
+	m, err := New(WithHTTPConfig(HTTPConfig{Host: "127.0.0.1", Port: 8080, MaxConcurrentRequests: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.httpServer
+	if s.Addr != "127.0.0.1:8080" {
+		t.Fatal(s.Addr)
+	}
+	s.Addr = "127.0.0.1:0"
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	s.RegisterRoute("GET", "/busy", func(c *gin.Context) { close(entered); <-release; c.Status(204) })
+	s.RegisterRoute("GET", "/free", func(c *gin.Context) { c.Status(204) })
+	run := runMesa(t, m)
+	do := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- do("/busy") }()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler never entered")
+	}
+	if w := do("/free"); w.Code != 503 || w.Header().Get("Retry-After") != "1" {
+		t.Fatal(w)
+	}
+	for _, path := range []string{"/readyz", "/livez", "/metrics"} {
+		w := do(path)
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+		if path == "/metrics" && !strings.Contains(w.Body.String(), `route="/free",status="503"`) {
+			t.Fatal(w.Body)
+		}
+	}
+	unblock()
+	if (<-done).Code != 204 || do("/free").Code != 204 {
+		t.Fatal("capacity not returned")
+	}
+	if err := m.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-run; err != nil {
+		t.Fatal(err)
 	}
 }

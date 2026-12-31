@@ -11,21 +11,22 @@ import (
 type Options func(o *options)
 
 type options struct {
-	Host                 net.IP
-	Port                 int
-	Type                 transport.NetType
-	ReadHeaderTimeout    time.Duration
-	ReadTimeout          time.Duration
-	WriteTimeout         time.Duration
-	IdleTimeout          time.Duration
-	MaxHeaderBytes       int
-	MaxBodyBytes         int64
-	RequestTimeout       time.Duration
-	DisableAccessLog     bool
-	AccessLogSampleRate  float64
-	SlowRequestThreshold time.Duration
-	Telemetry            *telemetry.Runtime
-	Metrics              *telemetry.Registry
+	Host                  net.IP
+	MaxConcurrentRequests int
+	Port                  int
+	Type                  transport.NetType
+	ReadHeaderTimeout     time.Duration
+	ReadTimeout           time.Duration
+	WriteTimeout          time.Duration
+	IdleTimeout           time.Duration
+	MaxHeaderBytes        int
+	MaxBodyBytes          int64
+	RequestTimeout        time.Duration
+	DisableAccessLog      bool
+	AccessLogSampleRate   float64
+	SlowRequestThreshold  time.Duration
+	Telemetry             *telemetry.Runtime
+	Metrics               *telemetry.Registry
 }
 
 func WithTelemetry(runtime *telemetry.Runtime, metrics *telemetry.Registry) Options {
@@ -102,4 +103,10 @@ func WithAccessLog(disabled bool, successSampleRate float64, slowRequestThreshol
 			o.SlowRequestThreshold = slowRequestThreshold
 		}
 	}
+}
+
+// WithMaxConcurrentRequests limits all requests on a standalone server.
+// Mesa installs the same middleware after registering its health routes.
+func WithMaxConcurrentRequests(n int) Options {
+	return func(o *options) { o.MaxConcurrentRequests = n }
 }

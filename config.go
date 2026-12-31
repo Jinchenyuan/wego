@@ -3,6 +3,7 @@ package wego
 import (
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -84,6 +85,12 @@ func (c Config) Validate() error {
 	result := c.RPC.validate()
 	invalid := func(field, message string) {
 		result = errors.Join(result, &ConfigError{Field: field, Message: message})
+	}
+	if c.HTTP.Host != "" && net.ParseIP(c.HTTP.Host) == nil {
+		invalid("http.host", "must be an IPv4 or IPv6 address")
+	}
+	if c.HTTP.MaxConcurrentRequests < 0 {
+		invalid("http.max_concurrent_requests", "must not be negative")
 	}
 	if c.HTTP.Port < 0 || c.HTTP.Port > 65535 {
 		invalid("http.port", "must be between 0 and 65535")

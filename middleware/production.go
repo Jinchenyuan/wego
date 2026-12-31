@@ -91,3 +91,22 @@ func RateLimit(rate int, burst int) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// MaxConcurrent shares one in-flight request budget across all routes using
+// this handler. A nonpositive limit disables admission control.
+func MaxConcurrent(limit int) gin.HandlerFunc {
+	if limit <= 0 {
+		return func(c *gin.Context) { c.Next() }
+	}
+	slots := make(chan struct{}, limit)
+	return func(c *gin.Context) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			c.Next()
+		default:
+			c.Header("Retry-After", "1")
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "server busy"})
+		}
+	}
+}

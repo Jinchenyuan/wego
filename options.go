@@ -13,17 +13,19 @@ import (
 type Options func(o *options)
 
 type HTTPConfig struct {
-	Port                 int
-	ReadHeaderTimeout    time.Duration
-	ReadTimeout          time.Duration
-	WriteTimeout         time.Duration
-	IdleTimeout          time.Duration
-	MaxHeaderBytes       int
-	MaxBodyBytes         int64
-	RequestTimeout       time.Duration
-	DisableAccessLog     bool
-	AccessLogSampleRate  float64 // 0 uses the default 10%; 1 logs every successful request.
-	SlowRequestThreshold time.Duration
+	Host                  string // Optional IPv4 or IPv6 address. Empty listens on all interfaces.
+	MaxConcurrentRequests int    // Zero disables the business request limit.
+	Port                  int
+	ReadHeaderTimeout     time.Duration
+	ReadTimeout           time.Duration
+	WriteTimeout          time.Duration
+	IdleTimeout           time.Duration
+	MaxHeaderBytes        int
+	MaxBodyBytes          int64
+	RequestTimeout        time.Duration
+	DisableAccessLog      bool
+	AccessLogSampleRate   float64 // 0 uses the default 10%; 1 logs every successful request.
+	SlowRequestThreshold  time.Duration
 }
 
 type Profile struct {
