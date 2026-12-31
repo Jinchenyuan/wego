@@ -1,0 +1,21 @@
+File: base.test
+Build ID: 543058dd626231d5493048d5039f63eab55cd884
+Type: cpu
+Time: 2026-12-31 16:51:06 HKT
+Duration: 5.01s, Total samples = 16.51s (329.69%)
+Showing nodes accounting for 13.15s, 79.65% of 16.51s total
+Dropped 221 nodes (cum <= 0.08s)
+Showing top 12 nodes out of 127
+      flat  flat%   sum%        cum   cum%
+     7.42s 44.94% 44.94%      7.42s 44.94%  runtime.memmove
+     3.71s 22.47% 67.41%      3.71s 22.47%  memeqbody
+     0.42s  2.54% 69.96%      0.42s  2.54%  runtime.futex
+     0.25s  1.51% 71.47%      0.49s  2.97%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+     0.25s  1.51% 72.99%      4.44s 26.89%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+     0.22s  1.33% 74.32%      0.22s  1.33%  runtime.procyieldAsm
+     0.20s  1.21% 75.53%      0.37s  2.24%  runtime.lock2
+     0.18s  1.09% 76.62%      0.18s  1.09%  time.runtimeNow
+     0.16s  0.97% 77.59%      5.65s 34.22%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+     0.13s  0.79% 78.38%      0.48s  2.91%  runtime.chanrecv
+     0.12s  0.73% 79.10%      0.12s  0.73%  runtime.findfunc
+     0.09s  0.55% 79.65%      0.28s  1.70%  runtime.unlock2

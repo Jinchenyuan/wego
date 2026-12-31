@@ -1,0 +1,23 @@
+File: final.test
+Build ID: 1701afa0acd0840b4d87fb1c9aa900ab004dcd7f
+Type: delay
+Time: 2026-12-31 18:14:54 HKT
+Showing nodes accounting for 18020.22ms, 100% of 18022.68ms total
+Dropped 111 nodes (cum <= 90.11ms)
+Showing top 15 nodes out of 25
+      flat  flat%   sum%        cum   cum%
+17341.89ms 96.22% 96.22% 17387.52ms 96.48%  sync.(*Mutex).Unlock (partial-inline)
+  678.34ms  3.76%   100%   678.34ms  3.76%  runtime.unlock (inline)
+         0     0%   100%  6869.07ms 38.11%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0%   100%  6867.95ms 38.11%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0%   100%  6921.52ms 38.40%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0%   100%  6867.95ms 38.11%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0%   100%  6867.95ms 38.11%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0%   100%  8827.48ms 48.98%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0%   100%  1886.21ms 10.47%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive
+         0     0%   100%  8816.80ms 48.92%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).settle
+         0     0%   100%  8859.01ms 49.15%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0%   100%  1886.21ms 10.47%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func4
+         0     0%   100%  6867.95ms 38.11%  github.com/Jinchenyuan/wego/messaging/internal/ownership.Register[go.shape.*uint8,go.shape.struct { MessageID string; Key string; Type string; Data []uint8; Headers map[string]string }].func1.1
+         0     0%   100%  6867.95ms 38.11%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*Stream).publishBorrowed
+         0     0%   100%  1720.77ms  9.55%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).ReceiveInto

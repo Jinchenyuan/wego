@@ -60,11 +60,12 @@ var settleSource string
 var settleEntry = redis.NewScript(settleSource)
 
 type receipt struct {
-	c       *consumer
-	id      string
-	attempt int
-	mu      sync.Mutex
-	done    bool
+	c         *consumer
+	id        string
+	attempt   int
+	mu        sync.Mutex
+	done      bool
+	remaining *int // shared by one read, protected by c.acks.mu
 }
 
 func (r *receipt) Ack(ctx context.Context) error {
@@ -102,18 +103,35 @@ func (r *receipt) transition(ctx context.Context, op string, duration time.Durat
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var err error
+	if op == "ack" {
+		err = c.ack(ctx, r)
+	} else {
+		err = r.apply(ctx, op, duration, reason)
+	}
+	if err == nil && op != "extend" {
+		r.done = true
+	}
+	return err
+}
+
+func (r *receipt) apply(ctx context.Context, op string, duration time.Duration, reason string) error {
+	c := r.c
 	ms := duration.Milliseconds()
 	if duration%time.Millisecond != 0 {
 		ms++
 	}
 	ok, err := settleEntry.Run(ctx, c.stream.client, c.keys, c.group, c.owner, r.id, r.attempt,
 		op, ms, reason, c.cfg.Consumer, c.cfg.Topic, c.cfg.Group).Int()
+	if op == "retry" && c.cfg.Group == "" {
+		// A lost reply can also mean Redis has already parked the entry.
+		c.retried.Store(true)
+	}
 	if err != nil {
 		return err
 	}
 	if ok != 1 {
 		return messaging.ErrStaleDelivery
 	}
-	r.done = op != "extend"
 	return nil
 }

@@ -1,0 +1,21 @@
+File: final.test
+Build ID: 997979d8064c00ef93db6192ddb3b1eec4ecc405
+Type: cpu
+Time: 2026-12-31 16:51:12 HKT
+Duration: 5.01s, Total samples = 10.80s (215.75%)
+Showing nodes accounting for 6.37s, 58.98% of 10.80s total
+Dropped 223 nodes (cum <= 0.05s)
+Showing top 12 nodes out of 208
+      flat  flat%   sum%        cum   cum%
+     2.16s 20.00% 20.00%      2.16s 20.00%  runtime.memmove
+     1.58s 14.63% 34.63%      1.58s 14.63%  runtime.futex
+     0.51s  4.72% 39.35%      0.51s  4.72%  memeqbody
+     0.48s  4.44% 43.80%      0.48s  4.44%  runtime.procyieldAsm
+     0.36s  3.33% 47.13%      0.87s  8.06%  runtime.scanObject
+     0.32s  2.96% 50.09%      0.33s  3.06%  runtime.typePointers.next
+     0.31s  2.87% 52.96%      0.48s  4.44%  runtime.scanblock
+     0.21s  1.94% 54.91%      0.39s  3.61%  runtime.tryDeferToSpanScan
+     0.12s  1.11% 56.02%      0.12s  1.11%  runtime.spanClass.sizeclass (inline)
+     0.11s  1.02% 57.04%      0.37s  3.43%  runtime.lock2
+     0.11s  1.02% 58.06%      0.11s  1.02%  runtime.step
+     0.10s  0.93% 58.98%      0.39s  3.61%  runtime.unlock2

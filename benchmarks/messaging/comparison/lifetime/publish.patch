@@ -1,0 +1,146 @@
+--- /dev/null
++++ b/messaging/internal/ownership/publish.go
+@@ -0,0 +1,33 @@
++// Package ownership connects built-in backends to the runtime without
++// extending the public Stream contract or importing drivers into messaging.
++package ownership
++
++import (
++	"context"
++	"reflect"
++)
++
++// Only built-ins register during package initialization. Exact types matter:
++// a decorator embedding a driver may override Publish or retain its arguments.
++// M is messaging.Message, parameterized to avoid a package import cycle.
++var publishers = make(map[reflect.Type]any)
++
++// Register installs a publisher that borrows Data and Headers only until
++// return. It must isolate anything retained, including external client args.
++func Register[S, M any](publish func(S, context.Context, string, M) (string, error)) {
++	publishers[reflect.TypeFor[S]()] = func(stream any) func(context.Context, string, M) (string, error) {
++		s := stream.(S)
++		return func(ctx context.Context, topic string, msg M) (string, error) {
++			return publish(s, ctx, topic, msg)
++		}
++	}
++}
++
++// Bind resolves the adapter once, when constructing a service.
++func Bind[M any](stream any) func(context.Context, string, M) (string, error) {
++	factory, ok := publishers[reflect.TypeOf(stream)].(func(any) func(context.Context, string, M) (string, error))
++	if !ok {
++		return nil
++	}
++	return factory(stream)
++}
+--- a/messaging/service.go
++++ b/messaging/service.go
+@@ -6,0 +7 @@
++	"maps"
+@@ -9,0 +11,2 @@
++
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -15,2 +18,3 @@
+-	opts options
+-	caps Capabilities
++	opts     options
++	caps     Capabilities
++	borrowed func(context.Context, string, Message) (string, error)
+@@ -78 +82 @@
+-	return &Service{opts: o, caps: caps, keys: make(map[subscriptionKey]struct{})}, nil
++	return &Service{opts: o, caps: caps, borrowed: ownership.Bind[Message](o.stream), keys: make(map[subscriptionKey]struct{})}, nil
+@@ -101 +104,0 @@
+-	msg = msg.Clone()
+@@ -108,0 +112 @@
++		msg.Headers = maps.Clone(msg.Headers)
+@@ -125 +129,13 @@
+-	id, err := s.opts.stream.Publish(ctx, topic, msg)
++	var id string
++	var err error
++	if s.borrowed != nil {
++		id, err = s.borrowed(ctx, topic, msg)
++	} else {
++		// A public Publisher may retain both fields. Middleware already
++		// received a private headers map, even when the caller supplied nil.
++		if len(s.opts.publish) == 0 {
++			msg.Headers = maps.Clone(msg.Headers)
++		}
++		msg.Data = slices.Clone(msg.Data)
++		id, err = s.opts.stream.Publish(ctx, topic, msg)
++	}
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -13,0 +14 @@
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -112,0 +114,2 @@
++func init() { ownership.Register((*Stream).publishBorrowed) }
++
+@@ -124,0 +128,25 @@
++	return s.enqueue(ctx, topic, msg)
++}
++
++// Service has validated the message and normalized the topic. Avoid making
++// a private copy for a publish that cannot enqueue anything.
++func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message) (string, error) {
++	s.mu.Lock()
++	groups, err := s.targets(ctx, topic)
++	empty := len(groups) == 0
++	s.mu.Unlock()
++	if err != nil {
++		return "", err
++	}
++	if empty {
++		return msg.MessageID, nil
++	}
++	msg = msg.Clone()
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.enqueue(ctx, topic, msg)
++}
++
++// targets must run under the stream lock. Recheck membership and capacity
++// after copying so the actual write remains atomic across groups.
++func (s *Stream) targets(ctx context.Context, topic string) (map[groupKey]*group, error) {
+@@ -126 +154 @@
+-		return "", err
++		return nil, err
+@@ -129 +157 @@
+-		return "", messaging.ErrStreamClosed
++		return nil, messaging.ErrStreamClosed
+@@ -134 +162 @@
+-			return "", messaging.ErrStreamFull
++			return nil, messaging.ErrStreamFull
+@@ -135,0 +164,8 @@
++	}
++	return groups, nil
++}
++
++func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message) (string, error) {
++	groups, err := s.targets(ctx, topic)
++	if err != nil {
++		return "", err
+--- a/messaging/stream/redis/stream.go
++++ b/messaging/stream/redis/stream.go
+@@ -12,0 +13 @@
++	"slices"
+@@ -19,0 +21 @@
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -136,0 +139,2 @@
++func init() { ownership.Register((*Stream).publishBorrowed) }
++
+@@ -138,0 +143,8 @@
++	return s.publish(ctx, topic, msg, false)
++}
++
++func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message) (string, error) {
++	return s.publish(ctx, topic, msg, true)
++}
++
++func (s *Stream) publish(ctx context.Context, topic string, msg messaging.Message, borrowed bool) (string, error) {
+@@ -161,0 +174,5 @@
++	}
++	// XAdd keeps the byte slice in its arguments. Hooks and custom
++	// clients may retain the command even when the write fails.
++	if borrowed {
++		msg.Data = slices.Clone(msg.Data)

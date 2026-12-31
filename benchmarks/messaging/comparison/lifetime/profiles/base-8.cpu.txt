@@ -1,0 +1,21 @@
+File: base.test
+Build ID: 543058dd626231d5493048d5039f63eab55cd884
+Type: cpu
+Time: 2026-12-31 16:51:01 HKT
+Duration: 5.01s, Total samples = 10240ms (204.58%)
+Showing nodes accounting for 6070ms, 59.28% of 10240ms total
+Dropped 247 nodes (cum <= 51.20ms)
+Showing top 12 nodes out of 188
+      flat  flat%   sum%        cum   cum%
+    2030ms 19.82% 19.82%     2030ms 19.82%  runtime.memmove
+    1370ms 13.38% 33.20%     1370ms 13.38%  runtime.futex
+     640ms  6.25% 39.45%      640ms  6.25%  memeqbody
+     470ms  4.59% 44.04%      470ms  4.59%  runtime.procyieldAsm
+     300ms  2.93% 46.97%      450ms  4.39%  runtime.scanblock
+     250ms  2.44% 49.41%      270ms  2.64%  runtime.typePointers.next
+     210ms  2.05% 51.46%      330ms  3.22%  runtime.tryDeferToSpanScan
+     200ms  1.95% 53.42%      610ms  5.96%  runtime.scanObject
+     190ms  1.86% 55.27%      190ms  1.86%  runtime.tgkill
+     150ms  1.46% 56.74%      150ms  1.46%  time.runtimeNow
+     140ms  1.37% 58.11%      330ms  3.22%  runtime.unlock2
+     120ms  1.17% 59.28%      370ms  3.61%  runtime.lock2

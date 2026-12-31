@@ -28,7 +28,7 @@ func TestStandaloneModule(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if deps := run(root, "list", "-mod=readonly", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "."); deps != module {
+	if deps := run(root, "list", "-mod=readonly", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "."); deps != module+"/internal/ownership\n"+module {
 		t.Fatalf("expected only the standalone package and standard library, got %s", deps)
 	}
 	if deps := run(root, "list", "-mod=readonly", "-deps", "-f", "{{if not .Standard}}{{if not .Module.Main}}{{.ImportPath}}{{end}}{{end}}", "./..."); deps != "" {

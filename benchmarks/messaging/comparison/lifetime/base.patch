@@ -1,0 +1,557 @@
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -4,0 +5 @@
++	"maps"
+@@ -26,0 +28,4 @@
++			// Pass along a notification consumed concurrently with cancellation.
++			if g.ready > 0 {
++				g.signal()
++			}
+@@ -39,8 +44,16 @@
+-			batch, exclusive := c.take(n)
+-			s.mu.Unlock()
+-			// Only a single at-most-once subscriber can take ownership
+-			// without sharing with another queue or a future retry.
+-			if !exclusive {
+-				for i := range batch {
+-					batch[i].Delivery.Message = batch[i].Delivery.Message.Clone()
+-				}
++			// Bound the time before the first delivery can run while copying
++			// large batches. Estimate from the head without scanning the queue.
++			if size := len(g.head.Data); g.mode == messaging.AtLeastOnce && size >= 32<<10 {
++				n = min(n, max(1, (512<<10)/size))
++			}
++			batch, owned := c.take(n)
++			if g.ready > 0 {
++				g.signal()
++			}
++			s.mu.Unlock()
++			if owned > 0 && g.mode == messaging.AtLeastOnce {
++				c.prepare(batch[:owned])
++			}
++			for i := owned; i < len(batch); i++ {
++				m := &batch[i].Delivery.Message
++				*m = m.Clone()
+@@ -51 +64 @@
+-			g.changed = make(chan struct{})
++			g.changed = make(chan struct{}, 1)
+@@ -65 +78 @@
+-func (c *consumer) take(n int) ([]messaging.ReceivedMessage, bool) {
++func (c *consumer) take(n int) ([]messaging.ReceivedMessage, int) {
+@@ -67 +80 @@
+-	exclusive := true
++	owned := 0 // prefix that needs no payload clone after unlocking
+@@ -72 +84,0 @@
+-		exclusive = exclusive && d.exclusive
+@@ -77,0 +90,7 @@
++			if i == owned && d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) <= maxSnapshot {
++				// Another reader must clone if Close requeues this entry
++				// before prepare finishes reading the original bytes.
++				d.exclusive = false
++				r.spare = c.stream.snapshots.reserve(len(d.Data))
++				owned++
++			}
+@@ -85,0 +105,2 @@
++		} else if i == owned && d.exclusive {
++			owned++
+@@ -92 +113,30 @@
+-	return batch, exclusive
++	return batch, owned
++}
++
++// prepare owns the reserved buffers until the entire prefix is copied.
++// Close may reclaim entries meanwhile, but never touches these buffers.
++func (c *consumer) prepare(batch []messaging.ReceivedMessage) {
++	for i := range batch {
++		m := &batch[i].Delivery.Message
++		r := batch[i].Ack.(*receipt)
++		if r.spare == nil {
++			r.spare = make([]byte, len(m.Data), minSnapshot<<sizeClass(len(m.Data)))
++		}
++		copy(r.spare, m.Data)
++		m.Headers = maps.Clone(m.Headers)
++	}
++
++	c.stream.mu.Lock()
++	for i := range batch {
++		r := batch[i].Ack.(*receipt)
++		if r.done == nil {
++			d := r.delivery
++			d.Data, d.saved, d.exclusive = r.spare, true, true
++		} else {
++			// The original may already be queued again. Hand the private
++			// copy to this caller with its now stale receipt.
++			batch[i].Delivery.Data = r.spare[:len(r.spare):len(r.spare)]
++		}
++		r.spare = nil
++	}
++	c.stream.mu.Unlock()
+@@ -115 +165 @@
+-				g.enqueue(r.delivery)
++				r.requeue()
+@@ -121 +171 @@
+-	g.signal()
++	g.broadcast()
+@@ -136,0 +187 @@
++	spare      []byte
+@@ -140,0 +192,11 @@
++func (r *receipt) requeue() {
++	// The queued entry now owns the backup. It can later become a writable
++	// delivery, so it must never go back into the pool.
++	d := r.delivery
++	if d.saved {
++		d.Data = d.Data[:len(d.Data):len(d.Data)]
++		d.saved = false
++	}
++	r.owner.group.enqueue(d)
++}
++
+@@ -141,0 +204,3 @@
++	if r.delivery.saved {
++		r.owner.stream.snapshots.release(r.delivery.Data)
++	}
+@@ -187 +252 @@
+-		g.enqueue(r.delivery)
++		r.requeue()
+--- /dev/null
++++ b/messaging/stream/memory/snapshot.go
+@@ -0,0 +1,42 @@
++package memory
++
++import "math/bits"
++
++// Only private retry copies enter the cache. The stream lock protects free
++// lists. The idle budget is independent of the number of active deliveries.
++const (
++	minSnapshot  = 1 << 10
++	maxSnapshot  = 1 << 16
++	maxIdleBytes = 8 << 20
++)
++
++type snapshots struct {
++	free [7][][]byte
++	idle int
++}
++
++func sizeClass(n int) int { return bits.Len(uint((n - 1) / minSnapshot)) }
++
++// A miss is allocated by the receiver outside the stream lock.
++func (p *snapshots) reserve(size int) []byte {
++	class := sizeClass(size)
++	free := p.free[class]
++	n := len(free)
++	if n == 0 {
++		return nil
++	}
++	buf := free[n-1]
++	free[n-1] = nil
++	p.free[class] = free[:n-1]
++	p.idle -= cap(buf)
++	return buf[:size]
++}
++
++func (p *snapshots) release(data []byte) {
++	if p.idle+cap(data) > maxIdleBytes {
++		return
++	}
++	class := sizeClass(len(data))
++	p.free[class] = append(p.free[class], data)
++	p.idle += cap(data)
++}
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -24,0 +25 @@
++	snapshots    snapshots
+@@ -48,0 +50 @@
++	saved     bool
+@@ -61,2 +63 @@
+-// signal broadcasts to current waiters. A new channel is allocated only if
+-// a consumer actually needs to block again.
++// One receiver can take a batch. If work remains it wakes another reader.
+@@ -63,0 +65,7 @@
++	select {
++	case g.changed <- struct{}{}:
++	default:
++	}
++}
++
++func (g *group) broadcast() {
+@@ -136,2 +144,2 @@
+-		// Only a single at-most-once queue can transfer ownership at delivery.
+-		g.enqueue(&entry{exclusive: len(groups) == 1 && g.mode == messaging.AtMostOnce, Delivery: messaging.Delivery{
++		// Only a single queue can transfer the original bytes to a consumer.
++		g.enqueue(&entry{exclusive: len(groups) == 1, Delivery: messaging.Delivery{
+@@ -196 +204 @@
+-			g.signal()
++			g.broadcast()
+@@ -199,0 +208 @@
++	s.snapshots = snapshots{}
+--- /dev/null
++++ b/messaging/stream/redis/ack.go
+@@ -0,0 +1,150 @@
++package redisstream
++
++import (
++	"context"
++	_ "embed"
++	"reflect"
++	"sync"
++
++	"github.com/Jinchenyuan/wego/messaging"
++	"github.com/redis/go-redis/v9"
++)
++
++//go:embed scripts/ack.lua
++var ackSource string
++var ackEntries = redis.NewScript(ackSource)
++
++const maxAcks = 32
++
++// Each consumer has at most one accumulating batch. A full batch can
++// proceed immediately, even if an earlier command is still in flight.
++type ackQueue struct {
++	mu      sync.Mutex
++	ctx     context.Context
++	active  int
++	pending *ackBatch
++}
++
++type ackBatch struct {
++	start, done chan struct{}
++	items       [maxAcks]*receipt
++	n           int
++	status      []int64
++	err         error
++}
++
++// dispatch hands an immutable batch to its first caller. No background
++// goroutine, flush timer or additional round trip on an idle consumer.
++func (q *ackQueue) dispatch() {
++	q.active++
++	close(q.pending.start)
++	q.pending = nil
++}
++
++func (q *ackQueue) complete() {
++	q.mu.Lock()
++	q.active--
++	if q.pending != nil && (q.active == 0 || q.active == 1 && q.pending.n >= 2) {
++		q.dispatch()
++	} else if q.active == 0 {
++		q.ctx = nil
++	}
++	q.mu.Unlock()
++}
++
++// The caller holds its own receipt mutex until its individual result is
++// known. Other callers' mutexes must never be taken by the batch leader.
++func (c *consumer) ack(ctx context.Context, r *receipt) error {
++	q := &c.acks
++	q.mu.Lock()
++	last := false
++	if r.remaining != nil {
++		*r.remaining--
++		last = *r.remaining == 0
++		r.remaining = nil // count each delivery once, even after an error
++	}
++	if q.active == 0 {
++		q.active, q.ctx = 1, ctx
++		q.mu.Unlock()
++		err := r.apply(ctx, "ack", 0, "")
++		q.complete()
++		return err
++	}
++	// Independent deadlines, cancellation and client hook values must
++	// survive. A custom context need not even be comparable.
++	if !reflect.ValueOf(ctx).Comparable() || ctx != q.ctx {
++		q.mu.Unlock()
++		return r.apply(ctx, "ack", 0, "")
++	}
++	if q.pending == nil {
++		q.pending = &ackBatch{start: make(chan struct{}), done: make(chan struct{})}
++	}
++	b := q.pending
++	i := b.n
++	b.items[i] = r
++	b.n++
++	// Keep I/O overlapped at moderate concurrency. Grow the batch size
++	// as the number of commands already in flight rises.
++	if last || b.n >= min(maxAcks, 4*q.active*q.active) {
++		q.dispatch()
++	}
++	q.mu.Unlock()
++
++	if i == 0 {
++		select {
++		case <-b.start:
++		case <-ctx.Done():
++		case <-c.life.Done():
++		}
++		// On cancellation detach the batch even if the previous I/O is
++		// stalled. Once sent, wait for Redis to determine the result.
++		q.mu.Lock()
++		if q.pending == b {
++			q.dispatch()
++		}
++		q.mu.Unlock()
++		b.execute(ctx, c)
++		q.complete()
++		close(b.done)
++	} else {
++		<-b.done
++	}
++	if b.err != nil {
++		return b.err
++	}
++	if b.status != nil && b.status[i] == 0 {
++		return messaging.ErrStaleDelivery
++	}
++	return nil
++}
++
++func (b *ackBatch) execute(ctx context.Context, c *consumer) {
++	if c.life.Err() != nil {
++		b.err = messaging.ErrStaleDelivery
++		return
++	}
++	if b.err = ctx.Err(); b.err != nil {
++		return
++	}
++	if b.n == 1 {
++		b.err = b.items[0].apply(ctx, "ack", 0, "")
++		return
++	}
++	args := make([]any, 2+2*b.n)
++	args[0], args[1] = c.group, c.owner
++	for i, r := range b.items[:b.n] {
++		args[2+2*i], args[3+2*i] = r.id, r.attempt
++	}
++	b.status, b.err = ackEntries.Run(ctx, c.stream.client, []string{c.key, c.keys[2]}, args...).Int64Slice()
++	if b.err != nil {
++		return
++	}
++	if len(b.status) != b.n {
++		b.err = messaging.ErrInvalidDelivery
++	}
++	for _, result := range b.status {
++		if result != 0 && result != 1 {
++			b.err = messaging.ErrInvalidDelivery
++		}
++	}
++}
+--- a/messaging/stream/redis/consumer.go
++++ b/messaging/stream/redis/consumer.go
+@@ -6,0 +7 @@
++	"sync/atomic"
+@@ -19,0 +21 @@
++	acks              ackQueue
+@@ -22,6 +24,8 @@
+-	gate       chan struct{}
+-	cleaned    bool
+-	cursor     string
+-	nextScan   time.Time
+-	nextRetry  time.Time
+-	directRead bool
++	gate         chan struct{}
++	cleaned      bool
++	cursor       string
++	nextScan     time.Time
++	nextRetry    time.Time
++	directRead   bool
++	privateUntil time.Time
++	retried      atomic.Bool
+@@ -57,0 +62,3 @@
++		if err != nil {
++			c.privateUntil = time.Time{}
++		}
+@@ -66 +73 @@
+-			// This only changes where fresh entries are read, never priority.
++			// This hint only changes where fresh entries are read.
+@@ -67,0 +75,9 @@
++			// Flush a partial Ack batch when all deliveries in this read
++			// have requested Ack. Other settlements need no accounting:
++			// command completion still flushes any queued work.
++			if len(batch) > 1 && batch[0].Ack != nil {
++				remaining := len(batch)
++				for i := range batch {
++					batch[i].Ack.(*receipt).remaining = &remaining
++				}
++			}
+@@ -81 +97 @@
+-	if !noAck {
++	if !noAck && c.needsRecovery() {
+@@ -91,0 +108,2 @@
++		// privateUntil only controls reuse on the next read. Do not turn
++		// it into a periodic wakeup while an idle subscription is blocked.
+@@ -106,0 +125,2 @@
++		// Recheck on an idle timeout, including sub-millisecond polls.
++		c.privateUntil = time.Time{}
+--- a/messaging/stream/redis/delivery.go
++++ b/messaging/stream/redis/delivery.go
+@@ -63,5 +63,6 @@
+-	c       *consumer
+-	id      string
+-	attempt int
+-	mu      sync.Mutex
+-	done    bool
++	c         *consumer
++	id        string
++	attempt   int
++	mu        sync.Mutex
++	done      bool
++	remaining *int // shared by one read, protected by c.acks.mu
+@@ -104,0 +106,14 @@
++	var err error
++	if op == "ack" {
++		err = c.ack(ctx, r)
++	} else {
++		err = r.apply(ctx, op, duration, reason)
++	}
++	if err == nil && op != "extend" {
++		r.done = true
++	}
++	return err
++}
++
++func (r *receipt) apply(ctx context.Context, op string, duration time.Duration, reason string) error {
++	c := r.c
+@@ -110,0 +126,4 @@
++	if op == "retry" && c.cfg.Group == "" {
++		// A lost reply can also mean Redis has already parked the entry.
++		c.retried.Store(true)
++	}
+@@ -117 +135,0 @@
+-	r.done = op != "extend"
+--- a/messaging/stream/redis/recovery.go
++++ b/messaging/stream/redis/recovery.go
+@@ -15,0 +16,6 @@
++// No other reader can park a retry in a private group. Named groups
++// always check Redis because another process can submit a retry at any time.
++func (c *consumer) needsRecovery() bool {
++	return c.privateUntil.IsZero() || c.retried.Load() || !time.Now().Before(c.privateUntil)
++}
++
+@@ -18 +24,2 @@
+-	if !time.Now().Before(c.nextScan) {
++	start := time.Now()
++	if !start.Before(c.nextScan) {
+@@ -19,0 +27,5 @@
++	}
++	c.privateUntil = time.Time{}
++	if c.cfg.Group == "" {
++		// A concurrent retry must invalidate even a scan already in flight.
++		c.retried.Store(false)
+@@ -43,0 +56,6 @@
++		}
++	}
++	if c.cfg.Group == "" && len(rows) == 2 && c.cursor == "0-0" && wait < 0 {
++		c.privateUntil = start.Add(5 * time.Millisecond)
++		if c.nextScan.Before(c.privateUntil) {
++			c.privateUntil = c.nextScan
+--- /dev/null
++++ b/messaging/stream/redis/scripts/ack.lua
+@@ -0,0 +1,27 @@
++-- All entries belong to one physical group and one reader. Validate
++-- ownership and attempt before changing anything, including the leases.
++local stream, leases = KEYS[1], KEYS[2]
++local group, owner = ARGV[1], ARGV[2]
++local valid, result, seen = {}, {}, {}
++for i = 3, #ARGV, 2 do
++    local id = ARGV[i]
++    local p = redis.pcall('XPENDING', stream, group, id, id, 1)
++    if p.err and not string.find(p.err, '^NOGROUP') then return p end
++    if not seen[id] and p[1] and p[1][2] == owner and p[1][4] == tonumber(ARGV[i+1]) then
++        valid[#valid+1], result[#result+1], seen[id] = id, 1, true
++    else
++        result[#result+1] = 0
++    end
++end
++if #valid > 0 then
++    local kind = redis.call('TYPE', leases).ok
++    if kind ~= 'none' and kind ~= 'hash' then return redis.error_reply('WRONGTYPE expected hash') end
++    if not redis.acl_check_cmd('XACK', stream, group, unpack(valid)) or
++       not redis.acl_check_cmd('HDEL', leases, unpack(valid)) then
++        return redis.error_reply('NOPERM for acknowledgement')
++    end
++    local count = redis.call('XACK', stream, group, unpack(valid))
++    redis.call('HDEL', leases, unpack(valid))
++    if count ~= #valid then return redis.error_reply('unexpected XACK count') end
++end
++return result
+--- a/messaging/stream/redis/scripts/recover.lua
++++ b/messaging/stream/redis/scripts/recover.lua
+@@ -6,2 +6,8 @@
+-local t = redis.call('TIME')
+-local now = t[1]*1000 + math.floor(t[2]/1000)
++-- Most reads have no delayed retries. Only fetch the server clock for
++-- an actual schedule or an idle scan, and reuse the first score for wait.
++local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++local now
++if earliest[2] or cursor ~= '' then
++    local t = redis.call('TIME')
++    now = t[1]*1000 + math.floor(t[2]/1000)
++end
+@@ -13 +19 @@
+-if #ids < limit then
++if #ids < limit and earliest[2] and tonumber(earliest[2]) <= now then
+@@ -52 +58,4 @@
+-local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++-- The due pass may have removed stale entries as well as claimed ones.
++if earliest[2] and tonumber(earliest[2]) <= now then
++    earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++end
+--- a/messaging/worker.go
++++ b/messaging/worker.go
+@@ -9,0 +10 @@
++	"sync/atomic"
+@@ -35 +36 @@
+-	finished := make(chan struct{}, n)
++	finished := &completions{wake: make(chan struct{}, 1)}
+@@ -45 +46 @@
+-				finished <- struct{}{}
++				finished.release()
+@@ -57,4 +58,17 @@
+-// A single receiver owns the free-slot count. It reserves up to free slots
+-// per read. Workers return slots only after settlement, including during drain.
+-// The completion channel can hold every slot even after the receiver exits.
+-func (p *subscriptionRunner) receive(jobs chan<- ReceivedMessage, finished <-chan struct{}, inline *leaseSlot) {
++// Workers return slots after settlement. Only the first release in a
++// group needs to wake the receiver. Workers must never block during drain.
++type completions struct {
++	count atomic.Int64
++	wake  chan struct{}
++}
++
++func (c *completions) release() {
++	if c.count.Add(1) == 1 {
++		select {
++		case c.wake <- struct{}{}:
++		default:
++		}
++	}
++}
++
++func (p *subscriptionRunner) receive(jobs chan<- ReceivedMessage, finished *completions, inline *leaseSlot) {
+@@ -65,11 +79,11 @@
+-		if free == 0 {
+-			select {
+-			case <-r.reads.Done():
+-				return
+-			case <-finished:
+-				free++
+-			}
+-		}
+-		for len(finished) > 0 {
+-			<-finished
+-			free++
++		if finished != nil {
++			free += int(finished.count.Swap(0))
++			if free == 0 {
++				select {
++				case <-r.reads.Done():
++					return
++				case <-finished.wake:
++					// A coalesced notification may already have been counted.
++					continue
++				}
++			}

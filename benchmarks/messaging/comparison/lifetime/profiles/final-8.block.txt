@@ -1,0 +1,20 @@
+File: final.test
+Build ID: 997979d8064c00ef93db6192ddb3b1eec4ecc405
+Type: delay
+Time: 2026-12-31 16:51:17 HKT
+Showing nodes accounting for 73.45s, 99.52% of 73.81s total
+Dropped 14 nodes (cum <= 0.37s)
+Showing top 12 nodes out of 34
+      flat  flat%   sum%        cum   cum%
+    44.60s 60.42% 60.42%     44.60s 60.42%  runtime.chanrecv1
+    20.70s 28.04% 88.46%     20.70s 28.04%  runtime.chanrecv2
+        5s  6.77% 95.24%         5s  6.77%  sync.(*WaitGroup).Wait
+     1.73s  2.34% 97.58%      1.73s  2.34%  runtime.chansend1
+     1.43s  1.94% 99.52%      1.43s  1.94%  sync.(*Mutex).Lock (inline)
+         0     0% 99.52%     34.59s 46.87%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+         0     0% 99.52%      0.55s  0.74%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0% 99.52%      0.55s  0.74%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func6
+         0     0% 99.52%         5s  6.77%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window
+         0     0% 99.52%     35.14s 47.61%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.52%         5s  6.77%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.TestMemoryProfile
+         0     0% 99.52%      0.55s  0.74%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish

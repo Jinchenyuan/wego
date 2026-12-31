@@ -1,0 +1,84 @@
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -63,4 +63 @@
+-			if owned > 0 && g.mode == messaging.AtLeastOnce {
+-				c.detach(batch[:owned])
+-			}
+-			c.prepare(batch[owned:], deferred)
++			c.prepare(batch, owned, deferred)
+@@ -86 +83 @@
+-	owned := 0 // exclusive prefix already carrying the writable data
++	owned := 0 // writable deliveries anywhere in the batch
+@@ -99 +96 @@
+-			} else if i == owned && d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) < ownership.WorkerCopySize {
++			} else if d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) < ownership.WorkerCopySize {
+@@ -102,0 +100 @@
++				r.detach = true
+@@ -114 +112 @@
+-		} else if i == owned && d.exclusive {
++		} else if d.exclusive {
+@@ -115,0 +114,2 @@
++		} else {
++			batch[i].Ack = sharedDelivery
+@@ -124,0 +125,33 @@
++// AtMostOnce has no receipts. Mark only shared messages until prepare
++// copies them outside the lock. The marker never reaches a consumer.
++var sharedDelivery = &receipt{}
++
++func (c *consumer) prepare(batch []messaging.ReceivedMessage, owned int, deferred bool) {
++	if c.group.mode == messaging.AtMostOnce {
++		if owned != len(batch) {
++			for i := range batch {
++				if batch[i].Ack != nil {
++					cloneDelivery(&batch[i].Delivery.Message)
++					batch[i].Ack = nil
++				}
++			}
++		}
++		return
++	}
++	if owned == 0 {
++		for i := range batch {
++			prepareRead(&batch[i], deferred)
++		}
++		return
++	}
++	c.detach(batch, owned == len(batch), deferred)
++}
++
++func prepareRead(msg *messaging.ReceivedMessage, deferred bool) {
++	if deferred && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
++		return
++	}
++	cloneDelivery(&msg.Delivery.Message)
++	msg.Ack.(*receipt).unpin()
++}
++
+@@ -128 +161 @@
+-func (c *consumer) detach(batch []messaging.ReceivedMessage) {
++func (c *consumer) detach(batch []messaging.ReceivedMessage, all, deferred bool) {
+@@ -131,0 +165,4 @@
++		if !all && !r.detach {
++			prepareRead(&batch[i], deferred)
++			continue
++		}
+@@ -137,0 +175,3 @@
++		if !all && !r.detach {
++			continue
++		}
+@@ -166,13 +205,0 @@
+-func (c *consumer) prepare(batch []messaging.ReceivedMessage, deferred bool) {
+-	for i := range batch {
+-		m := &batch[i].Delivery.Message
+-		if deferred && len(m.Data) >= ownership.WorkerCopySize {
+-			continue
+-		}
+-		cloneDelivery(m)
+-		if r, ok := batch[i].Ack.(*receipt); ok {
+-			r.unpin()
+-		}
+-	}
+-}
+-
+@@ -226,0 +254 @@
++	detach     bool // reserved a replacement original on this attempt

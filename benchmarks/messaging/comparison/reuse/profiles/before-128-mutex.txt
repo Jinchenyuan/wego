@@ -1,0 +1,23 @@
+File: before.test
+Build ID: b8d939d8e6d20c19f6f1d3ef928155cf676dc641
+Type: delay
+Time: 2026-12-31 17:45:00 HKT
+Showing nodes accounting for 24994.60ms, 100% of 24996.88ms total
+Dropped 129 nodes (cum <= 124.98ms)
+Showing top 15 nodes out of 26
+      flat  flat%   sum%        cum   cum%
+24365.28ms 97.47% 97.47% 24405.97ms 97.64%  sync.(*Mutex).Unlock (partial-inline)
+  629.32ms  2.52%   100%   629.32ms  2.52%  runtime.unlock (inline)
+         0     0%   100%  8716.83ms 34.87%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0%   100%  8715.09ms 34.86%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0%   100%  8755.01ms 35.02%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0%   100%  8715.09ms 34.86%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0%   100%  8715.09ms 34.86%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0%   100% 11863.32ms 47.46%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0%   100%  4005.20ms 16.02%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive
+         0     0%   100% 11852.86ms 47.42%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).settle
+         0     0%   100% 11879.19ms 47.52%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0%   100%  4005.20ms 16.02%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func4
+         0     0%   100%  8715.09ms 34.86%  github.com/Jinchenyuan/wego/messaging/internal/ownership.Register[go.shape.*uint8,go.shape.struct { MessageID string; Key string; Type string; Data []uint8; Headers map[string]string }].func1.1
+         0     0%   100%  8715.09ms 34.86%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*Stream).publishBorrowed
+         0     0%   100%  3854.43ms 15.42%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).ReceiveDeferred

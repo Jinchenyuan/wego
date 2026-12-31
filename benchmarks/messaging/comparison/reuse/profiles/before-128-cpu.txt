@@ -1,0 +1,24 @@
+File: before.test
+Build ID: b8d939d8e6d20c19f6f1d3ef928155cf676dc641
+Type: cpu
+Time: 2026-12-31 17:44:55 HKT
+Duration: 5.01s, Total samples = 17390ms (347.31%)
+Showing nodes accounting for 8790ms, 50.55% of 17390ms total
+Dropped 226 nodes (cum <= 86.95ms)
+Showing top 15 nodes out of 164
+      flat  flat%   sum%        cum   cum%
+    1710ms  9.83%  9.83%     1710ms  9.83%  runtime.procyieldAsm
+    1070ms  6.15% 15.99%     1070ms  6.15%  time.runtimeNow
+     990ms  5.69% 21.68%      990ms  5.69%  runtime.futex
+     710ms  4.08% 25.76%     2190ms 12.59%  runtime.lock2
+     630ms  3.62% 29.38%     3000ms 17.25%  runtime.chanrecv
+     630ms  3.62% 33.01%     1670ms  9.60%  runtime.unlock2
+     520ms  2.99% 36.00%      520ms  2.99%  runtime.nanotime (inline)
+     410ms  2.36% 38.36%      410ms  2.36%  runtime.cputicks
+     380ms  2.19% 40.54%     1570ms  9.03%  internal/sync.(*Mutex).Lock (inline)
+     310ms  1.78% 42.32%     1610ms  9.26%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+     310ms  1.78% 44.11%      310ms  1.78%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+     300ms  1.73% 45.83%     1070ms  6.15%  internal/sync.(*Mutex).Unlock (inline)
+     290ms  1.67% 47.50%      570ms  3.28%  runtime.fpTracebackPartialExpand
+     280ms  1.61% 49.11%     1190ms  6.84%  internal/sync.(*Mutex).lockSlow
+     250ms  1.44% 50.55%     5130ms 29.50%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2

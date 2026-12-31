@@ -5,6 +5,12 @@ module. The package name is `redisstream`. It runs with the same
 [consumer runtime](../../README.md) and manual consumer API as the memory
 stream. The reference server and integration test target is Redis 7.4.0.
 
+When called through `Service.Publish`, the adapter validates and encodes
+headers before copying the payload for `XADD`. Even if a Redis client or
+hook retains command arguments after a failed write, it cannot observe
+later changes to the publisher's buffer. Direct `Stream.Publish` calls
+transfer ownership to the stream.
+
 ## Try it
 
 Install the adapter in your application module. Go also resolves the core
@@ -117,6 +123,17 @@ replays after ambiguous connection failures.
   A Lua script checks the owner and delivery count before every transition.
   Reusing a settled receipt returns `ErrAlreadySettled`. A receipt whose
   ownership has changed returns `ErrStaleDelivery`.
+- A single Ack starts immediately. Concurrent Ack calls on the same
+  consumer with the same comparable context can share a Lua command
+  (up to 32 receipts). Each caller waits for its own result. A stale
+  owner or attempt leaves that entry pending and does not prevent
+  valid acknowledgements in the batch. Retry, DeadLetter and Extend
+  execute separately. No application setting is required.
+- A lost reply can leave the outcome of the entire command unknown.
+  The adapter returns the error to the affected callers without
+  resending their acknowledgements. Client-level retries still depend
+  on the supplied Redis client. Closing a consumer releases queued
+  calls, while commands already sent wait for the client response.
 - Closing a named consumer leaves its unconfirmed work recoverable. Readers
   use bounded XPENDING scans and XCLAIM to check for eligible entries.
   Priority is immediate retries, due retries, abandoned work, then new events.
@@ -126,12 +143,15 @@ replays after ambiguous connection failures.
   When the first payload in the previous batch was at least 16 KiB, the
   consumer reads new entries directly after the recovery check to avoid
   copying large payloads through Lua. This hint resets on a small batch.
-  Each receipt still settles independently. See the [measurements and
-  failure drills](../../../benchmarks/messaging/README.md).
+  See the [measurements and failure drills](../../../benchmarks/messaging/README.md).
 - With `AtMostOnce`, XREADGROUP uses NOACK. There is no pending recovery.
   This mode cannot request retries, dead letters or renewals.
 - Empty groups create private subscriptions at the current tail. Close
   destroys the temporary group, its pending work, retry schedule and leases.
+  Only this reader can submit retries to its private group. After an empty
+  scan with no scheduled retry, it can skip redundant recovery checks for
+  up to 5 ms. A retry, a read error or a due scan invalidates that shortcut.
+  Named groups always check for retries across instances before reading.
   Use named groups for recovery across restarts.
 
 ## Retry and lease timing

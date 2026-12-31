@@ -1,0 +1,14 @@
+File: final.test
+Build ID: 997979d8064c00ef93db6192ddb3b1eec4ecc405
+Type: alloc_space
+Time: 2026-12-31 16:51:17 HKT
+Showing nodes accounting for 24.80GB, 98.65% of 25.13GB total
+Dropped 51 nodes (cum <= 0.13GB)
+      flat  flat%   sum%        cum   cum%
+   24.80GB 98.65% 98.65%    24.80GB 98.65%  slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+         0     0% 98.65%    24.92GB 99.13%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0% 98.65%    24.92GB 99.13%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0% 98.65%    24.80GB 98.65%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+         0     0% 98.65%    24.80GB 98.65%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).FinishRead
+         0     0% 98.65%    24.80GB 98.65%  github.com/Jinchenyuan/wego/messaging/stream/memory.cloneDelivery (inline)
+         0     0% 98.65%    25.13GB   100%  sync.(*WaitGroup).Go.func1

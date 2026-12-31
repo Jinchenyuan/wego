@@ -1,0 +1,14 @@
+File: final.test
+Build ID: 1701afa0acd0840b4d87fb1c9aa900ab004dcd7f
+Type: delay
+Time: 2026-12-31 18:14:59 HKT
+Showing nodes accounting for 1244.05s, 99.10% of 1255.41s total
+Dropped 44 nodes (cum <= 6.28s)
+      flat  flat%   sum%        cum   cum%
+   643.93s 51.29% 51.29%    643.93s 51.29%  runtime.chanrecv1
+   600.12s 47.80% 99.10%    600.12s 47.80%  runtime.chanrecv2
+         0     0% 99.10%    633.92s 50.50%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+         0     0% 99.10%    634.52s 50.54%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.10%    604.42s 48.15%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0% 99.10%   1240.40s 98.80%  sync.(*WaitGroup).Go.func1
+         0     0% 99.10%        10s   0.8%  testing.tRunner

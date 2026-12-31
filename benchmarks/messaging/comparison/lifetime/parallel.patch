@@ -1,0 +1,114 @@
+--- /dev/null
++++ b/messaging/internal/ownership/receive.go
+@@ -0,0 +1,16 @@
++package ownership
++
++import "context"
++
++// Token prevents external consumers from accidentally satisfying the
++// private protocol. Public Receive always returns fully independent data.
++type Token struct{}
++
++const WorkerCopySize = 32 << 10
++
++// Receiver lends large messages to the runtime. The runtime must finish
++// each loan exactly once, even if validation fails or work is canceled.
++type Receiver[M any] interface {
++	ReceiveDeferred(context.Context, int, Token) ([]M, error)
++	FinishRead(M, bool, Token) M
++}
+--- a/messaging/runtime.go
++++ b/messaging/runtime.go
+@@ -9,0 +10,2 @@
++
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -35,0 +38 @@
++	deferred      ownership.Receiver[ReceivedMessage]
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -7,0 +8 @@
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -19,0 +21,8 @@
++	return c.receive(ctx, limit, false)
++}
++
++func (c *consumer) ReceiveDeferred(ctx context.Context, limit int, _ ownership.Token) ([]messaging.ReceivedMessage, error) {
++	return c.receive(ctx, limit, true)
++}
++
++func (c *consumer) receive(ctx context.Context, limit int, deferred bool) ([]messaging.ReceivedMessage, error) {
+@@ -45 +54 @@
+-			if size := len(g.head.Data); g.mode == messaging.AtLeastOnce && size >= 32<<10 {
++			if size := len(g.head.Data); !deferred && g.mode == messaging.AtLeastOnce && size >= ownership.WorkerCopySize {
+@@ -53 +62 @@
+-			c.prepare(batch[owned:])
++			c.prepare(batch[owned:], deferred)
+@@ -106 +115,21 @@
+-func (c *consumer) prepare(batch []messaging.ReceivedMessage) {
++func cloneDelivery(m *messaging.Message) {
++	*m = m.Clone()
++	m.Data = m.Data[:len(m.Data):len(m.Data)]
++}
++
++// FinishRead runs in the worker before middleware sees any writable fields.
++func (c *consumer) FinishRead(msg messaging.ReceivedMessage, deliver bool, _ ownership.Token) messaging.ReceivedMessage {
++	if deliver {
++		cloneDelivery(&msg.Delivery.Message)
++	}
++	r := msg.Ack.(*receipt)
++	if r.pin != nil {
++		c.stream.mu.Lock()
++		c.stream.release(r.pin)
++		r.pin = nil
++		c.stream.mu.Unlock()
++	}
++	return msg
++}
++
++func (c *consumer) prepare(batch []messaging.ReceivedMessage, deferred bool) {
+@@ -110,2 +139,4 @@
+-		*m = m.Clone()
+-		m.Data = m.Data[:len(m.Data):len(m.Data)]
++		if deferred && len(m.Data) >= ownership.WorkerCopySize {
++			continue
++		}
++		cloneDelivery(m)
+@@ -118,0 +150,3 @@
++			if deferred && len(batch[i].Delivery.Data) >= ownership.WorkerCopySize {
++				continue
++			}
+--- a/messaging/worker.go
++++ b/messaging/worker.go
+@@ -11,0 +12,2 @@
++
++	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
+@@ -15,0 +18,3 @@
++	if n > 1 && p.run.opts.mode == AtLeastOnce {
++		p.deferred, _ = p.consumer.(ownership.Receiver[ReceivedMessage])
++	}
+@@ -98 +103,7 @@
+-		batch, err := p.consumer.Receive(r.reads, free)
++		var batch []ReceivedMessage
++		var err error
++		if p.deferred != nil {
++			batch, err = p.deferred.ReceiveDeferred(r.reads, free, ownership.Token{})
++		} else {
++			batch, err = p.consumer.Receive(r.reads, free)
++		}
+@@ -102,0 +114,3 @@
++			for i := range batch {
++				p.finishRead(&batch[i], false)
++			}
+@@ -135,0 +150 @@
++				p.finishRead(&msg, false)
+@@ -156,0 +172,6 @@
++func (p *subscriptionRunner) finishRead(msg *ReceivedMessage, deliver bool) {
++	if p.deferred != nil && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
++		*msg = p.deferred.FinishRead(*msg, deliver, ownership.Token{})
++	}
++}
++
+@@ -159,0 +181 @@
++		p.finishRead(&msg, false)
+@@ -161,0 +184 @@
++	p.finishRead(&msg, true)

@@ -389,3 +389,37 @@ func TestLargePayloadReadKeepsRetryPriority(t *testing.T) {
 		t.Fatal("small message did not restore compact reads")
 	}
 }
+
+type retainingClient struct {
+	redis.UniversalClient
+	args *redis.XAddArgs
+	err  error
+}
+
+func (c *retainingClient) XAdd(_ context.Context, args *redis.XAddArgs) *redis.StringCmd {
+	c.args = args
+	return redis.NewStringResult("1-0", c.err)
+}
+
+func TestPublishRetainedRedisArguments(t *testing.T) {
+	for _, failure := range []error{nil, context.DeadlineExceeded} {
+		client := &retainingClient{err: failure}
+		stream, err := New(client)
+		check(t, err, nil)
+		svc, err := messaging.New(messaging.WithStream(stream))
+		check(t, err, nil)
+		msg := messaging.Message{MessageID: "one", Data: []byte("original"), Headers: map[string]string{"h": "value"}}
+		_, err = svc.Publish(t.Context(), "orders", msg)
+		check(t, err, failure)
+		msg.Data[0] = 'x'
+		msg.Headers["h"] = "modified"
+		values := client.args.Values.([]any)
+		fields := make(map[string]any)
+		for i := 0; i < len(values); i += 2 {
+			fields[values[i].(string)] = values[i+1]
+		}
+		if string(fields["data"].([]byte)) != "original" || string(fields["headers"].([]byte)) != "{\"h\":\"value\"}" {
+			t.Fatal("client kept an alias to the caller's message")
+		}
+	}
+}

@@ -1,0 +1,112 @@
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -190,2 +190,2 @@
+-		delete(groups, c.key)
+-		if len(groups) == 0 {
++		groups.remove(c.key)
++		if len(groups.list) == 0 {
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -26 +26 @@
+-	topics       map[string]map[groupKey]*group
++	topics       map[string]*queues
+@@ -38,0 +39,19 @@
++// Publish scans the compact list twice (capacity, then commit).
++// The index keeps subscribe and stats lookups independent of fanout.
++type queues struct {
++	byKey map[groupKey]*group
++	list  []*group
++}
++
++// Queue order across groups is immaterial. Swap the last group into
++// the vacant slot so a private subscription can close in constant time.
++func (q *queues) remove(key groupKey) {
++	i := q.byKey[key].slot
++	last := len(q.list) - 1
++	q.list[i] = q.list[last]
++	q.list[i].slot = i
++	q.list[last] = nil
++	q.list = q.list[:last]
++	delete(q.byKey, key)
++}
++
+@@ -39,0 +59,2 @@
++	name           string
++	slot           int
+@@ -104 +125 @@
+-	return &Stream{topics: make(map[string]map[groupKey]*group), capacity: o.capacity}, nil
++	return &Stream{topics: make(map[string]*queues), capacity: o.capacity}, nil
+@@ -130 +151 @@
+-	return s.enqueue(ctx, topic, msg, nil)
++	return s.enqueue(ctx, topic, msg, nil, nil)
+@@ -162,3 +183,5 @@
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	return s.enqueue(ctx, topic, msg, src)
++	// Construct the common single-queue record before taking the lock.
++	first := &entry{Delivery: messaging.Delivery{Message: msg, Topic: topic}}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.enqueue(ctx, topic, msg, src, first)
+@@ -176 +199 @@
+-func (s *Stream) targets(ctx context.Context, topic string) (map[groupKey]*group, bool, error) {
++func (s *Stream) targets(ctx context.Context, topic string) ([]*group, bool, error) {
+@@ -183 +206,5 @@
+-	groups := s.topics[topic]
++	q := s.topics[topic]
++	if q == nil {
++		return nil, false, nil
++	}
++	groups := q.list
+@@ -196 +223 @@
+-func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message, src *original) (string, error) {
++func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message, src *original, first *entry) (string, error) {
+@@ -211,5 +238 @@
+-	s.append(groups, topic, msg, src)
+-	return msg.MessageID, nil
+-}
+-
+-func (s *Stream) append(groups map[groupKey]*group, topic string, msg messaging.Message, src *original) {
++
+@@ -219,5 +242,13 @@
+-	for key, g := range groups {
+-		// Only a single queue can transfer the original bytes to a consumer.
+-		g.enqueue(&entry{original: src, exclusive: len(groups) == 1, Delivery: messaging.Delivery{
+-			Message: msg, EntryID: id, Topic: topic, Group: key.name, PublishedAt: now,
+-		}})
++	for i, g := range groups {
++		d := first
++		if i != 0 || d == nil {
++			d = &entry{Delivery: messaging.Delivery{Message: msg, Topic: topic}}
++		} else {
++			d.Data = msg.Data
++		}
++		d.original = src
++		d.exclusive = len(groups) == 1
++		d.EntryID = id
++		d.Group = g.name
++		d.PublishedAt = now
++		g.enqueue(d)
+@@ -225,0 +257 @@
++	return msg.MessageID, nil
+@@ -257 +289 @@
+-		groups = make(map[groupKey]*group)
++		groups = &queues{byKey: make(map[groupKey]*group)}
+@@ -260 +292 @@
+-	g := groups[c.key]
++	g := groups.byKey[c.key]
+@@ -262,2 +294,3 @@
+-		g = &group{mode: cfg.DeliveryMode}
+-		groups[c.key] = g
++		g = &group{mode: cfg.DeliveryMode, name: c.key.name, slot: len(groups.list)}
++		groups.list = append(groups.list, g)
++		groups.byKey[c.key] = g
+@@ -277 +310 @@
+-		for _, g := range groups {
++		for _, g := range groups.list {
+@@ -298 +331,4 @@
+-	g := s.topics[topic][groupKey{name: name}]
++	var g *group
++	if q := s.topics[topic]; q != nil {
++		g = q.byKey[groupKey{name: name}]
++	}

@@ -1,0 +1,8 @@
+--- a/messaging/worker.go
++++ b/messaging/worker.go
+@@ -23 +23,4 @@
+-		if limit := 2 * runtime.GOMAXPROCS(0); p.deferred != nil && n > limit {
++		// Keep at least two copies eligible, and reserve scheduling room
++		// for publishers and settlements at lower concurrency.
++		limit := min(2*runtime.GOMAXPROCS(0), max(2, n/2))
++		if p.deferred != nil && n > limit {

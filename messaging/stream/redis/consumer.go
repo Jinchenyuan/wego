@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jinchenyuan/wego/messaging"
@@ -17,14 +18,17 @@ type consumer struct {
 	keys              []string // stream, delayed retries, leases, dead letters (one cluster slot)
 	life              context.Context
 	cancel            context.CancelFunc
+	acks              ackQueue
 
 	// Serialize receives and final cleanup, without blocking receipt settlement.
-	gate       chan struct{}
-	cleaned    bool
-	cursor     string
-	nextScan   time.Time
-	nextRetry  time.Time
-	directRead bool
+	gate         chan struct{}
+	cleaned      bool
+	cursor       string
+	nextScan     time.Time
+	nextRetry    time.Time
+	directRead   bool
+	privateUntil time.Time
+	retried      atomic.Bool
 }
 
 func (c *consumer) LeaseDuration() time.Duration { return c.stream.opts.idle }
@@ -55,6 +59,9 @@ func (c *consumer) Receive(ctx context.Context, limit int) ([]messaging.Received
 			return nil, err
 		}
 		batch, err := c.read(read, limit)
+		if err != nil {
+			c.privateUntil = time.Time{}
+		}
 		if c.life.Err() != nil {
 			return nil, messaging.ErrConsumerClosed
 		}
@@ -63,8 +70,17 @@ func (c *consumer) Receive(ctx context.Context, limit int) ([]messaging.Received
 		if len(batch) > 0 {
 			// Large payloads are expensive to copy through the Redis Lua
 			// interpreter. Use the last batch as a hint for the next read.
-			// This only changes where fresh entries are read, never priority.
+			// This hint only changes where fresh entries are read.
 			c.directRead = len(batch[0].Delivery.Data) >= 16<<10
+			// Flush a partial Ack batch when all deliveries in this read
+			// have requested Ack. Other settlements need no accounting:
+			// command completion still flushes any queued work.
+			if len(batch) > 1 && batch[0].Ack != nil {
+				remaining := len(batch)
+				for i := range batch {
+					batch[i].Ack.(*receipt).remaining = &remaining
+				}
+			}
 			return batch, nil
 		}
 		if ctx.Err() != nil {
@@ -78,7 +94,7 @@ func (c *consumer) Receive(ctx context.Context, limit int) ([]messaging.Received
 
 func (c *consumer) read(ctx context.Context, limit int) ([]messaging.ReceivedMessage, error) {
 	noAck := c.cfg.DeliveryMode == messaging.AtMostOnce
-	if !noAck {
+	if !noAck && c.needsRecovery() {
 		batch, err := c.recoverPending(ctx, limit)
 		if err != nil || len(batch) > 0 {
 			return batch, err
@@ -89,6 +105,8 @@ func (c *consumer) read(ctx context.Context, limit int) ([]messaging.ReceivedMes
 	block := min(c.stream.opts.block, time.Second)
 	if !noAck {
 		block = min(block, time.Until(c.nextScan))
+		// privateUntil only controls reuse on the next read. Do not turn
+		// it into a periodic wakeup while an idle subscription is blocked.
 		if !c.nextRetry.IsZero() {
 			block = min(block, time.Until(c.nextRetry))
 		}
@@ -104,6 +122,8 @@ func (c *consumer) read(ctx context.Context, limit int) ([]messaging.ReceivedMes
 		Block: block, Count: int64(limit), NoAck: noAck,
 	}).Result()
 	if errors.Is(err, redis.Nil) {
+		// Recheck on an idle timeout, including sub-millisecond polls.
+		c.privateUntil = time.Time{}
 		return nil, nil
 	}
 	if err != nil {

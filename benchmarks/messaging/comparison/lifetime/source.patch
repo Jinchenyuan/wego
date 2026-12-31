@@ -1,0 +1,213 @@
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -5 +4,0 @@
+-	"maps"
+@@ -54,7 +53 @@
+-			if owned > 0 && g.mode == messaging.AtLeastOnce {
+-				c.prepare(batch[:owned])
+-			}
+-			for i := owned; i < len(batch); i++ {
+-				m := &batch[i].Delivery.Message
+-				*m = m.Clone()
+-			}
++			c.prepare(batch[owned:])
+@@ -80 +73 @@
+-	owned := 0 // prefix that needs no payload clone after unlocking
++	owned := 0 // exclusive AtMostOnce prefix
+@@ -90,6 +83,3 @@
+-			if i == owned && d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) <= maxSnapshot {
+-				// Another reader must clone if Close requeues this entry
+-				// before prepare finishes reading the original bytes.
+-				d.exclusive = false
+-				r.spare = c.stream.snapshots.reserve(len(d.Data))
+-				owned++
++			if d.original != nil {
++				r.pin = d.original
++				r.pin.refs++
+@@ -116,2 +105,0 @@
+-// prepare owns the reserved buffers until the entire prefix is copied.
+-// Close may reclaim entries meanwhile, but never touches these buffers.
+@@ -118,0 +107 @@
++	pinned := false
+@@ -121,22 +110,15 @@
+-		r := batch[i].Ack.(*receipt)
+-		if r.spare == nil {
+-			r.spare = make([]byte, len(m.Data), minSnapshot<<sizeClass(len(m.Data)))
+-		}
+-		copy(r.spare, m.Data)
+-		m.Headers = maps.Clone(m.Headers)
+-	}
+-
+-	c.stream.mu.Lock()
+-	for i := range batch {
+-		r := batch[i].Ack.(*receipt)
+-		if r.done == nil {
+-			d := r.delivery
+-			d.Data, d.saved, d.exclusive = r.spare, true, true
+-		} else {
+-			// The original may already be queued again. Hand the private
+-			// copy to this caller with its now stale receipt.
+-			batch[i].Delivery.Data = r.spare[:len(r.spare):len(r.spare)]
+-		}
+-		r.spare = nil
+-	}
+-	c.stream.mu.Unlock()
++		*m = m.Clone()
++		m.Data = m.Data[:len(m.Data):len(m.Data)]
++		if r, ok := batch[i].Ack.(*receipt); ok && r.pin != nil {
++			pinned = true
++		}
++	}
++	if pinned {
++		c.stream.mu.Lock()
++		for i := range batch {
++			r := batch[i].Ack.(*receipt)
++			c.stream.release(r.pin)
++			r.pin = nil
++		}
++		c.stream.mu.Unlock()
++	}
+@@ -154 +136 @@
+-		g.discard()
++		g.discard(s)
+@@ -175 +157,4 @@
+-func (g *group) discard() {
++func (g *group) discard(s *Stream) {
++	for entry := g.head; entry != nil; entry = entry.next {
++		s.release(entry.original)
++	}
+@@ -187 +172 @@
+-	spare      []byte
++	pin        *original
+@@ -193,8 +178,2 @@
+-	// The queued entry now owns the backup. It can later become a writable
+-	// delivery, so it must never go back into the pool.
+-	d := r.delivery
+-	if d.saved {
+-		d.Data = d.Data[:len(d.Data):len(d.Data)]
+-		d.saved = false
+-	}
+-	r.owner.group.enqueue(d)
++	r.owner.group.enqueue(r.delivery)
++	r.delivery = nil // transfer the existing reference to the queue
+@@ -204,2 +183,2 @@
+-	if r.delivery.saved {
+-		r.owner.stream.snapshots.release(r.delivery.Data)
++	if r.delivery != nil {
++		r.owner.stream.release(r.delivery.original)
+--- a/messaging/stream/memory/snapshot.go
++++ b/messaging/stream/memory/snapshot.go
+@@ -5 +5 @@
+-// Only private retry copies enter the cache. The stream lock protects free
++// Only private copies made by the stream enter the cache. The stream lock protects free
+@@ -42,0 +43,19 @@
++
++// Only pooled originals need explicit lifetime tracking. Each queue entry
++// owns one reference across ready, pending and retry. A reader takes an
++// extra pin because Close can reclaim and settle its entry during a copy.
++// All transitions run under the stream lock.
++type original struct {
++	data []byte
++	refs int
++}
++
++func (s *Stream) release(src *original) {
++	if src == nil {
++		return
++	}
++	src.refs--
++	if src.refs == 0 && s.topics != nil {
++		s.snapshots.release(src.data)
++	}
++}
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -7,0 +8 @@
++	"maps"
+@@ -51 +52 @@
+-	saved     bool
++	original  *original
+@@ -128 +129 @@
+-	return s.enqueue(ctx, topic, msg)
++	return s.enqueue(ctx, topic, msg, false)
+@@ -136 +137,15 @@
+-	empty := len(groups) == 0
++	if err != nil || len(groups) == 0 {
++		s.mu.Unlock()
++		if err != nil {
++			return "", err
++		}
++		return msg.MessageID, nil
++	}
++	// A sole AtMostOnce queue may hand its buffer directly to the caller.
++	// Keep that path (and mixed delivery modes) entirely outside the pool.
++	n := len(msg.Data)
++	reusable := n >= minSnapshot && n <= maxSnapshot && allReliable(groups)
++	var buf []byte
++	if reusable {
++		buf = s.snapshots.reserve(n)
++	}
+@@ -138,10 +153,22 @@
+-	if err != nil {
+-		return "", err
+-	}
+-	if empty {
+-		return msg.MessageID, nil
+-	}
+-	msg = msg.Clone()
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	return s.enqueue(ctx, topic, msg)
++	if reusable {
++		if buf == nil {
++			buf = make([]byte, n, minSnapshot<<sizeClass(n))
++		}
++		copy(buf, msg.Data)
++		msg.Data = buf
++		msg.Headers = maps.Clone(msg.Headers)
++	} else {
++		msg = msg.Clone()
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.enqueue(ctx, topic, msg, reusable)
++}
++
++func allReliable(groups map[groupKey]*group) bool {
++	for _, g := range groups {
++		if g.mode != messaging.AtLeastOnce {
++			return false
++		}
++	}
++	return true
+@@ -168 +195 @@
+-func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message) (string, error) {
++func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message, reusable bool) (string, error) {
+@@ -170,4 +197,7 @@
+-	if err != nil {
+-		return "", err
+-	}
+-	if len(groups) == 0 {
++	if err != nil || len(groups) == 0 {
++		if reusable && s.topics != nil {
++			s.snapshots.release(msg.Data)
++		}
++		if err != nil {
++			return "", err
++		}
+@@ -174,0 +205,9 @@
++	}
++	var src *original
++	if reusable {
++		if allReliable(groups) {
++			src = &original{refs: len(groups), data: msg.Data}
++		} else {
++			// A new AtMostOnce queue subscribed while we were copying.
++			msg.Data = msg.Data[:len(msg.Data):len(msg.Data)]
++		}
+@@ -181 +220 @@
+-		g.enqueue(&entry{exclusive: len(groups) == 1, Delivery: messaging.Delivery{
++		g.enqueue(&entry{original: src, exclusive: len(groups) == 1, Delivery: messaging.Delivery{
+@@ -239 +278 @@
+-			g.discard()
++			g.discard(s)

@@ -1,0 +1,20 @@
+File: final.test
+Build ID: 997979d8064c00ef93db6192ddb3b1eec4ecc405
+Type: delay
+Time: 2026-12-31 16:51:17 HKT
+Showing nodes accounting for 1907.98ms, 99.68% of 1914.16ms total
+Dropped 101 nodes (cum <= 9.57ms)
+Showing top 12 nodes out of 64
+      flat  flat%   sum%        cum   cum%
+ 1671.80ms 87.34% 87.34%  1674.59ms 87.48%  sync.(*Mutex).Unlock (partial-inline)
+  236.18ms 12.34% 99.68%   236.18ms 12.34%  runtime.unlock (partial-inline)
+         0     0% 99.68%   445.88ms 23.29%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0% 99.68%   443.32ms 23.16%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func6
+         0     0% 99.68%   445.88ms 23.29%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.68%   443.32ms 23.16%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0% 99.68%   443.32ms 23.16%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0% 99.68%   447.28ms 23.37%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0% 99.68%   872.71ms 45.59%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive
+         0     0% 99.68%   367.70ms 19.21%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).settle
+         0     0% 99.68%   447.93ms 23.40%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0% 99.68%   872.71ms 45.59%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func4

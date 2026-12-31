@@ -4,16 +4,20 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
 )
 
 // Service publishes messages and runs subscriptions. Use New to create
 // one. Its methods are safe to call concurrently.
 type Service struct {
-	opts options
-	caps Capabilities
+	opts     options
+	caps     Capabilities
+	borrowed ownership.Publish[Message]
 
 	mu   sync.RWMutex
 	keys map[subscriptionKey]struct{}
@@ -75,7 +79,7 @@ func New(opts ...Option) (*Service, error) {
 		return nil, err
 	}
 	o.retry = retry
-	return &Service{opts: o, caps: caps, keys: make(map[subscriptionKey]struct{})}, nil
+	return &Service{opts: o, caps: caps, borrowed: ownership.Bind[Message](o.stream), keys: make(map[subscriptionKey]struct{})}, nil
 }
 
 // Name returns the configured service name.
@@ -98,7 +102,6 @@ func (s *Service) Publish(ctx context.Context, topic string, msg Message) (strin
 	if msg.MessageID == "" {
 		msg.MessageID = rand.Text()
 	}
-	msg = msg.Clone()
 	if len(s.opts.publish) == 0 && s.opts.observer == nil {
 		return s.publish(ctx, topic, msg)
 	}
@@ -106,6 +109,7 @@ func (s *Service) Publish(ctx context.Context, topic string, msg Message) (strin
 	var id string
 	var err error
 	if len(s.opts.publish) > 0 {
+		msg.Headers = maps.Clone(msg.Headers)
 		if msg.Headers == nil {
 			msg.Headers = make(map[string]string)
 		}
@@ -122,7 +126,19 @@ func (s *Service) Publish(ctx context.Context, topic string, msg Message) (strin
 }
 
 func (s *Service) publish(ctx context.Context, topic string, msg Message) (string, error) {
-	id, err := s.opts.stream.Publish(ctx, topic, msg)
+	var id string
+	var err error
+	if s.borrowed != nil {
+		id, err = s.borrowed(ctx, topic, msg, len(s.opts.publish) > 0)
+	} else {
+		// A public Publisher may retain both fields. Middleware already
+		// received a private headers map, even when the caller supplied nil.
+		if len(s.opts.publish) == 0 {
+			msg.Headers = maps.Clone(msg.Headers)
+		}
+		msg.Data = slices.Clone(msg.Data)
+		id, err = s.opts.stream.Publish(ctx, topic, msg)
+	}
 	if err != nil {
 		return "", err
 	}

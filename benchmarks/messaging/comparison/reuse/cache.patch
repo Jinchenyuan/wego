@@ -1,0 +1,109 @@
+--- a/messaging/stream/memory/snapshot.go
++++ b/messaging/stream/memory/snapshot.go
+@@ -5,0 +6 @@
++	"time"
+@@ -11,3 +12,5 @@
+-	minSnapshot  = 1 << 10
+-	maxSnapshot  = 1 << 16
+-	maxIdleBytes = 8 << 20
++	minSnapshot     = 1 << 10
++	maxSnapshot     = 1 << 18
++	snapshotClasses = 9
++	idleCheck       = time.Minute
++	maxIdleBytes    = 8 << 20
+@@ -17,2 +20,4 @@
+-	free [7][]*original
+-	idle int
++	free   [snapshotClasses][]*original
++	idle   int
++	timer  *time.Timer
++	active bool
+@@ -34,0 +40 @@
++	p.active = true
+@@ -38,0 +45,2 @@
++// Every buffer is allocated at its class capacity. A hot class may use
++// the entire budget until a less represented size needs space.
+@@ -40,2 +48,3 @@
+-	data := src.data
+-	if p.idle+cap(data) > maxIdleBytes {
++	size := cap(src.data)
++	class := sizeClass(size)
++	if need := p.idle + size - maxIdleBytes; need > 0 && !p.makeRoom(class, need) {
+@@ -44 +52,0 @@
+-	class := sizeClass(len(data))
+@@ -46 +54,51 @@
+-	p.idle += cap(data)
++	p.idle += size
++	p.active = true
++}
++
++// Scan a fixed number of classes, never the queue. Drop at most 256
++// pointers in one slice, even when replacing 1 KiB buffers with 256 KiB.
++func (p *snapshots) makeRoom(class, need int) bool {
++	victim := class
++	largest := len(p.free[class]) * (minSnapshot << class)
++	for i, free := range p.free {
++		if used := len(free) * (minSnapshot << i); used > largest {
++			victim, largest = i, used
++		}
++	}
++	if victim == class || largest < need {
++		return false
++	}
++	size := minSnapshot << victim
++	count := (need + size - 1) / size
++	free := p.free[victim]
++	keep := len(free) - count
++	clear(free[keep:])
++	p.free[victim] = free[:keep]
++	p.idle -= count * size
++	return true
++}
++
++// Start one timer on the first return. Successful cache operations only
++// set a flag, avoiding timer resets and clock reads on the hot path.
++func (s *Stream) cache(src *original) {
++	p := &s.snapshots
++	p.release(src)
++	if p.timer == nil {
++		p.active = false
++		p.timer = time.AfterFunc(idleCheck, s.trimSnapshots)
++	}
++}
++
++func (s *Stream) trimSnapshots() {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	p := &s.snapshots
++	if p.timer == nil {
++		return // Close won the race with the callback.
++	}
++	if p.idle == 0 || !p.active {
++		*p = snapshots{}
++		return
++	}
++	p.active = false
++	p.timer.Reset(idleCheck)
+@@ -64 +122 @@
+-		s.snapshots.release(src)
++		s.cache(src)
+@@ -82 +140 @@
+-		s.snapshots.release(src)
++		s.cache(src)
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -227 +227 @@
+-			s.snapshots.release(src)
++			s.cache(src)
+@@ -309 +309,7 @@
+-	for _, groups := range s.topics {
++	topics := s.topics
++	s.topics = nil // never recache originals while discarding
++	if s.snapshots.timer != nil {
++		s.snapshots.timer.Stop()
++	}
++	s.snapshots = snapshots{}
++	for _, groups := range topics {
+@@ -315,2 +320,0 @@
+-	s.topics = nil
+-	s.snapshots = snapshots{}

@@ -1,0 +1,21 @@
+File: final.test
+Build ID: 997979d8064c00ef93db6192ddb3b1eec4ecc405
+Type: cpu
+Time: 2026-12-31 16:51:17 HKT
+Duration: 5.01s, Total samples = 16.93s (338.07%)
+Showing nodes accounting for 11.52s, 68.04% of 16.93s total
+Dropped 250 nodes (cum <= 0.08s)
+Showing top 12 nodes out of 158
+      flat  flat%   sum%        cum   cum%
+     7.71s 45.54% 45.54%      7.71s 45.54%  runtime.memmove
+     0.93s  5.49% 51.03%      0.93s  5.49%  memeqbody
+     0.73s  4.31% 55.35%      0.73s  4.31%  runtime.futex
+     0.50s  2.95% 58.30%      0.50s  2.95%  runtime.procyieldAsm
+     0.32s  1.89% 60.19%      8.45s 49.91%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+     0.25s  1.48% 61.67%      0.57s  3.37%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+     0.22s  1.30% 62.97%      3.50s 20.67%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+     0.20s  1.18% 64.15%      0.20s  1.18%  time.runtimeNow
+     0.18s  1.06% 65.21%      0.59s  3.48%  runtime.lock2
+     0.17s  1.00% 66.21%      0.45s  2.66%  internal/sync.(*Mutex).Lock (inline)
+     0.16s  0.95% 67.16%      0.19s  1.12%  internal/sync.(*Mutex).Unlock (inline)
+     0.15s  0.89% 68.04%      0.67s  3.96%  runtime.chanrecv

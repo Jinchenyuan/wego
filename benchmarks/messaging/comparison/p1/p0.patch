@@ -1,0 +1,208 @@
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -4,0 +5 @@
++	"maps"
+@@ -39,7 +40,8 @@
+-			batch, exclusive := c.take(n)
+-			s.mu.Unlock()
+-			// Only a single at-most-once subscriber can take ownership
+-			// without sharing with another queue or a future retry.
+-			if !exclusive {
+-				for i := range batch {
+-					batch[i].Delivery.Message = batch[i].Delivery.Message.Clone()
++			batch, owned := c.take(n)
++			s.mu.Unlock()
++			for i := range batch {
++				m := &batch[i].Delivery.Message
++				if i >= owned {
++					*m = m.Clone()
++				} else if g.mode == messaging.AtLeastOnce {
++					m.Headers = maps.Clone(m.Headers)
+@@ -65 +67 @@
+-func (c *consumer) take(n int) ([]messaging.ReceivedMessage, bool) {
++func (c *consumer) take(n int) ([]messaging.ReceivedMessage, int) {
+@@ -67 +69,4 @@
+-	exclusive := true
++	// Large batches or many in-flight deliveries would exhaust the cache
++	// and serialize allocations under the stream lock. Clone outside instead.
++	useSnapshots := g.pending+n <= maxIdlePerClass
++	owned := 0 // prefix that needs no payload clone after unlocking
+@@ -72 +76,0 @@
+-		exclusive = exclusive && d.exclusive
+@@ -77,0 +82,7 @@
++			// Hand off the original bytes only after saving a private retry
++			// copy. Close can requeue the entry as soon as we unlock.
++			if useSnapshots && i == owned && d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) <= maxSnapshot {
++				d.Data = c.stream.snapshots.save(d.Data)
++				d.saved = true
++				owned++
++			}
+@@ -85,0 +97,2 @@
++		} else if i == owned && d.exclusive {
++			owned++
+@@ -92 +105 @@
+-	return batch, exclusive
++	return batch, owned
+@@ -115 +128 @@
+-				g.enqueue(r.delivery)
++				r.requeue()
+@@ -140,0 +154,11 @@
++func (r *receipt) requeue() {
++	// The queued entry now owns the backup. It can later become a writable
++	// delivery, so it must never go back into the pool.
++	d := r.delivery
++	if d.saved {
++		d.Data = d.Data[:len(d.Data):len(d.Data)]
++		d.saved = false
++	}
++	r.owner.group.enqueue(d)
++}
++
+@@ -141,0 +166,3 @@
++	if r.delivery.saved {
++		r.owner.stream.snapshots.release(r.delivery.Data)
++	}
+@@ -187 +214 @@
+-		g.enqueue(r.delivery)
++		r.requeue()
+--- /dev/null
++++ b/messaging/stream/memory/snapshot.go
+@@ -0,0 +1,35 @@
++package memory
++
++import "math/bits"
++
++// Only internal retry copies enter the cache. The stream lock protects it.
++// Limit both the copy size under the lock and idle storage per stream.
++const (
++	minSnapshot     = 1 << 10
++	maxSnapshot     = 1 << 16
++	maxIdlePerClass = 8 // at most 1,016 KiB across the seven size classes
++)
++
++type snapshots [7][][]byte
++
++func (p *snapshots) save(data []byte) []byte {
++	class := bits.Len(uint((len(data) - 1) / minSnapshot))
++	free := p[class]
++	var buf []byte
++	if n := len(free); n > 0 {
++		buf = free[n-1]
++		free[n-1] = nil
++		p[class] = free[:n-1]
++	} else {
++		buf = make([]byte, minSnapshot<<class)
++	}
++	copy(buf, data)
++	return buf[:len(data)]
++}
++
++func (p *snapshots) release(data []byte) {
++	class := bits.Len(uint((len(data) - 1) / minSnapshot))
++	if len(p[class]) < maxIdlePerClass {
++		p[class] = append(p[class], data[:cap(data)])
++	}
++}
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -24,0 +25 @@
++	snapshots    snapshots
+@@ -48,0 +50 @@
++	saved     bool
+@@ -136,2 +138,2 @@
+-		// Only a single at-most-once queue can transfer ownership at delivery.
+-		g.enqueue(&entry{exclusive: len(groups) == 1 && g.mode == messaging.AtMostOnce, Delivery: messaging.Delivery{
++		// Only a single queue can transfer the original bytes to a consumer.
++		g.enqueue(&entry{exclusive: len(groups) == 1, Delivery: messaging.Delivery{
+@@ -199,0 +202 @@
++	s.snapshots = snapshots{}
+--- a/messaging/stream/redis/consumer.go
++++ b/messaging/stream/redis/consumer.go
+@@ -6,0 +7 @@
++	"sync/atomic"
+@@ -22,6 +23,8 @@
+-	gate       chan struct{}
+-	cleaned    bool
+-	cursor     string
+-	nextScan   time.Time
+-	nextRetry  time.Time
+-	directRead bool
++	gate         chan struct{}
++	cleaned      bool
++	cursor       string
++	nextScan     time.Time
++	nextRetry    time.Time
++	directRead   bool
++	privateUntil time.Time
++	retried      atomic.Bool
+@@ -57,0 +61,3 @@
++		if err != nil {
++			c.privateUntil = time.Time{}
++		}
+@@ -66 +72 @@
+-			// This only changes where fresh entries are read, never priority.
++			// This hint only changes where fresh entries are read.
+@@ -81 +87 @@
+-	if !noAck {
++	if !noAck && c.needsRecovery() {
+@@ -91,0 +98,2 @@
++		// privateUntil only controls reuse on the next read. Do not turn
++		// it into a periodic wakeup while an idle subscription is blocked.
+@@ -106,0 +115,2 @@
++		// Recheck on an idle timeout, including sub-millisecond polls.
++		c.privateUntil = time.Time{}
+--- a/messaging/stream/redis/delivery.go
++++ b/messaging/stream/redis/delivery.go
+@@ -110,0 +111,4 @@
++	if op == "retry" && c.cfg.Group == "" {
++		// A lost reply can also mean Redis has already parked the entry.
++		c.retried.Store(true)
++	}
+--- a/messaging/stream/redis/recovery.go
++++ b/messaging/stream/redis/recovery.go
+@@ -15,0 +16,6 @@
++// No other reader can park a retry in a private group. Named groups
++// always check Redis because another process can submit a retry at any time.
++func (c *consumer) needsRecovery() bool {
++	return c.privateUntil.IsZero() || c.retried.Load() || !time.Now().Before(c.privateUntil)
++}
++
+@@ -18 +24,2 @@
+-	if !time.Now().Before(c.nextScan) {
++	start := time.Now()
++	if !start.Before(c.nextScan) {
+@@ -19,0 +27,5 @@
++	}
++	c.privateUntil = time.Time{}
++	if c.cfg.Group == "" {
++		// A concurrent retry must invalidate even a scan already in flight.
++		c.retried.Store(false)
+@@ -43,0 +56,6 @@
++		}
++	}
++	if c.cfg.Group == "" && len(rows) == 2 && c.cursor == "0-0" && wait < 0 {
++		c.privateUntil = start.Add(5 * time.Millisecond)
++		if c.nextScan.Before(c.privateUntil) {
++			c.privateUntil = c.nextScan
+--- a/messaging/stream/redis/scripts/recover.lua
++++ b/messaging/stream/redis/scripts/recover.lua
+@@ -6,2 +6,8 @@
+-local t = redis.call('TIME')
+-local now = t[1]*1000 + math.floor(t[2]/1000)
++-- Most reads have no delayed retries. Only fetch the server clock for
++-- an actual schedule or an idle scan, and reuse the first score for wait.
++local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++local now
++if earliest[2] or cursor ~= '' then
++    local t = redis.call('TIME')
++    now = t[1]*1000 + math.floor(t[2]/1000)
++end
+@@ -13 +19 @@
+-if #ids < limit then
++if #ids < limit and earliest[2] and tonumber(earliest[2]) <= now then
+@@ -52 +58,4 @@
+-local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++-- The due pass may have removed stale entries as well as claimed ones.
++if earliest[2] and tonumber(earliest[2]) <= now then
++    earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
++end

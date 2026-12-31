@@ -1,0 +1,408 @@
+--- a/messaging/internal/ownership/publish.go
++++ b/messaging/internal/ownership/publish.go
+@@ -7,0 +8 @@
++	"sync"
+@@ -8,0 +10,5 @@
++
++// Publish borrows Data only until return. Headers are borrowed too unless
++// privateHeaders indicates the runtime already detached them for middleware.
++// M is messaging.Message, parameterized to avoid a package import cycle.
++type Publish[M any] func(ctx context.Context, topic string, msg M, privateHeaders bool) (string, error)
+@@ -12,2 +18 @@
+-// M is messaging.Message, parameterized to avoid a package import cycle.
+-var publishers = make(map[reflect.Type]any)
++var publishers sync.Map
+@@ -15,4 +20,2 @@
+-// Register installs a publisher that borrows Data and Headers only until
+-// return. It must isolate anything retained, including external client args.
+-func Register[S, M any](publish func(S, context.Context, string, M) (string, error)) {
+-	publishers[reflect.TypeFor[S]()] = func(stream any) func(context.Context, string, M) (string, error) {
++func Register[S, M any](publish func(S, context.Context, string, M, bool) (string, error)) {
++	publishers.Store(reflect.TypeFor[S](), func(stream any) Publish[M] {
+@@ -20,2 +23,2 @@
+-		return func(ctx context.Context, topic string, msg M) (string, error) {
+-			return publish(s, ctx, topic, msg)
++		return func(ctx context.Context, topic string, msg M, privateHeaders bool) (string, error) {
++			return publish(s, ctx, topic, msg, privateHeaders)
+@@ -23 +26 @@
+-	}
++	})
+@@ -27,2 +30,2 @@
+-func Bind[M any](stream any) func(context.Context, string, M) (string, error) {
+-	factory, ok := publishers[reflect.TypeOf(stream)].(func(any) func(context.Context, string, M) (string, error))
++func Bind[M any](stream any) Publish[M] {
++	factory, ok := publishers.Load(reflect.TypeOf(stream))
+@@ -32 +35 @@
+-	return factory(stream)
++	return factory.(func(any) Publish[M])(stream)
+--- a/messaging/runtime.go
++++ b/messaging/runtime.go
+@@ -38,0 +39 @@
++	copySlots     chan struct{}
+--- a/messaging/service.go
++++ b/messaging/service.go
+@@ -20 +20 @@
+-	borrowed func(context.Context, string, Message) (string, error)
++	borrowed ownership.Publish[Message]
+@@ -132 +132 @@
+-		id, err = s.borrowed(ctx, topic, msg)
++		id, err = s.borrowed(ctx, topic, msg, len(s.opts.publish) > 0)
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -4,0 +5 @@
++	"maps"
+@@ -61,0 +63,3 @@
++			if owned > 0 && g.mode == messaging.AtLeastOnce {
++				c.detach(batch[:owned])
++			}
+@@ -82 +86 @@
+-	owned := 0 // exclusive AtMostOnce prefix
++	owned := 0 // exclusive prefix already carrying the writable data
+@@ -94 +98,7 @@
+-				r.pin.refs++
++				r.pin.refs.Add(1)
++			} else if i == owned && d.exclusive && len(d.Data) >= minSnapshot && len(d.Data) < ownership.WorkerCopySize {
++				// A replacement reader must clone the entry if Close requeues
++				// it before detach finishes reading these bytes.
++				d.exclusive = false
++				r.pin = c.stream.snapshots.reserve(len(d.Data))
++				owned++
+@@ -114,0 +125,27 @@
++// On the first delivery of a smaller, exclusive message the existing
++// publish copy is already suitable for the handler. Install a private
++// original instead, retaining it across all subsequent attempts.
++func (c *consumer) detach(batch []messaging.ReceivedMessage) {
++	for i := range batch {
++		m := &batch[i].Delivery.Message
++		r := batch[i].Ack.(*receipt)
++		r.pin = copyOriginal(r.pin, m.Data)
++		m.Headers = maps.Clone(m.Headers)
++	}
++	c.stream.mu.Lock()
++	for i := range batch {
++		r := batch[i].Ack.(*receipt)
++		src := r.pin
++		r.pin = nil
++		if r.done == nil {
++			src.refs.Store(1)
++			r.delivery.original = src
++			r.delivery.Data = src.data
++		} else {
++			// The earlier copy might already be in a replacement delivery.
++			batch[i].Delivery.Data = src.data[:len(src.data):len(src.data)]
++		}
++	}
++	c.stream.mu.Unlock()
++}
++
+@@ -125,7 +162 @@
+-	r := msg.Ack.(*receipt)
+-	if r.pin != nil {
+-		c.stream.mu.Lock()
+-		c.stream.release(r.pin)
+-		r.pin = nil
+-		c.stream.mu.Unlock()
+-	}
++	msg.Ack.(*receipt).unpin()
+@@ -136 +166,0 @@
+-	pinned := false
+@@ -143,15 +173,3 @@
+-		if r, ok := batch[i].Ack.(*receipt); ok && r.pin != nil {
+-			pinned = true
+-		}
+-	}
+-	if pinned {
+-		c.stream.mu.Lock()
+-		for i := range batch {
+-			if deferred && len(batch[i].Delivery.Data) >= ownership.WorkerCopySize {
+-				continue
+-			}
+-			r := batch[i].Ack.(*receipt)
+-			c.stream.release(r.pin)
+-			r.pin = nil
+-		}
+-		c.stream.mu.Unlock()
++		if r, ok := batch[i].Ack.(*receipt); ok {
++			r.unpin()
++		}
+--- a/messaging/stream/memory/snapshot.go
++++ b/messaging/stream/memory/snapshot.go
+@@ -3 +3,4 @@
+-import "math/bits"
++import (
++	"math/bits"
++	"sync/atomic"
++)
+@@ -14 +17 @@
+-	free [7][][]byte
++	free [7][]*original
+@@ -20,2 +23,2 @@
+-// A miss is allocated by the receiver outside the stream lock.
+-func (p *snapshots) reserve(size int) []byte {
++// A miss is allocated by the caller outside the stream lock.
++func (p *snapshots) reserve(size int) *original {
+@@ -31,2 +34,3 @@
+-	p.idle -= cap(buf)
+-	return buf[:size]
++	p.idle -= cap(buf.data)
++	buf.data = buf.data[:size]
++	return buf
+@@ -35 +39,2 @@
+-func (p *snapshots) release(data []byte) {
++func (p *snapshots) release(src *original) {
++	data := src.data
+@@ -40 +45 @@
+-	p.free[class] = append(p.free[class], data)
++	p.free[class] = append(p.free[class], src)
+@@ -47 +52,2 @@
+-// All transitions run under the stream lock.
++// Queue transitions and cache access use the stream lock. Readers can
++// drop their pin without taking that lock unless they are the last owner.
+@@ -50 +56 @@
+-	refs int
++	refs atomic.Int64
+@@ -57,3 +63,2 @@
+-	src.refs--
+-	if src.refs == 0 && s.topics != nil {
+-		s.snapshots.release(src.data)
++	if src.refs.Add(-1) == 0 && s.topics != nil {
++		s.snapshots.release(src)
+@@ -61,0 +67,28 @@
++
++// Normally the pending entry still owns the original. Only a concurrent
++// close and discard or redelivery can leave the reader holding the last pin.
++func (r *receipt) unpin() {
++	src := r.pin
++	if src == nil {
++		return
++	}
++	r.pin = nil
++	if src.refs.Add(-1) != 0 {
++		return
++	}
++	s := r.owner.stream
++	s.mu.Lock()
++	if s.topics != nil {
++		s.snapshots.release(src)
++	}
++	s.mu.Unlock()
++}
++
++// No pool miss or payload copy runs under the queue lock.
++func copyOriginal(src *original, data []byte) *original {
++	if src == nil {
++		src = &original{data: make([]byte, len(data), minSnapshot<<sizeClass(len(data)))}
++	}
++	copy(src.data, data)
++	return src
++}
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -8,0 +9 @@
++	"slices"
+@@ -129,9 +130,20 @@
+-	return s.enqueue(ctx, topic, msg, false)
+-}
+-
+-// Service has validated the message and normalized the topic. Avoid making
+-// a private copy for a publish that cannot enqueue anything.
+-func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message) (string, error) {
+-	s.mu.Lock()
+-	groups, err := s.targets(ctx, topic)
+-	if err != nil || len(groups) == 0 {
++	return s.enqueue(ctx, topic, msg, nil)
++}
++
++// For smaller messages, a second trip through the queue lock costs
++// more than copying before admission. Large messages get a preflight
++// and a private, reusable original before we commit the publication.
++func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message, privateHeaders bool) (string, error) {
++	n := len(msg.Data)
++	var src *original
++	if n >= ownership.WorkerCopySize {
++		s.mu.Lock()
++		groups, reliable, err := s.targets(ctx, topic)
++		if err != nil || len(groups) == 0 {
++			s.mu.Unlock()
++			return publishResult(msg.MessageID, err)
++		}
++		reusable := reliable && n <= maxSnapshot
++		if reusable {
++			src = s.snapshots.reserve(n)
++		}
+@@ -139,20 +151,9 @@
+-		if err != nil {
+-			return "", err
+-		}
+-		return msg.MessageID, nil
+-	}
+-	// A sole AtMostOnce queue may hand its buffer directly to the caller.
+-	// Keep that path (and mixed delivery modes) entirely outside the pool.
+-	n := len(msg.Data)
+-	reusable := n >= minSnapshot && n <= maxSnapshot && allReliable(groups)
+-	var buf []byte
+-	if reusable {
+-		buf = s.snapshots.reserve(n)
+-	}
+-	s.mu.Unlock()
+-	if reusable {
+-		if buf == nil {
+-			buf = make([]byte, n, minSnapshot<<sizeClass(n))
+-		}
+-		copy(buf, msg.Data)
+-		msg.Data = buf
++		if reusable {
++			src = copyOriginal(src, msg.Data)
++			msg.Data = src.data
++		}
++	}
++	if src == nil {
++		msg.Data = slices.Clone(msg.Data)
++	}
++	if !privateHeaders {
+@@ -160,20 +161,16 @@
+-	} else {
+-		msg = msg.Clone()
+-	}
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	return s.enqueue(ctx, topic, msg, reusable)
+-}
+-
+-func allReliable(groups map[groupKey]*group) bool {
+-	for _, g := range groups {
+-		if g.mode != messaging.AtLeastOnce {
+-			return false
+-		}
+-	}
+-	return true
+-}
+-
+-// targets must run under the stream lock. Recheck membership and capacity
+-// after copying so the actual write remains atomic across groups.
+-func (s *Stream) targets(ctx context.Context, topic string) (map[groupKey]*group, error) {
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.enqueue(ctx, topic, msg, src)
++}
++
++func publishResult(id string, err error) (string, error) {
++	if err != nil {
++		return "", err
++	}
++	return id, nil
++}
++
++// targets runs under the stream lock. Only AtLeastOnce queues pin the
++// original. AtMostOnce may transfer a writable buffer to its sole consumer.
++func (s *Stream) targets(ctx context.Context, topic string) (map[groupKey]*group, bool, error) {
+@@ -181 +178 @@
+-		return nil, err
++		return nil, false, err
+@@ -184 +181 @@
+-		return nil, messaging.ErrStreamClosed
++		return nil, false, messaging.ErrStreamClosed
+@@ -186,0 +184 @@
++	reliable := true
+@@ -189,8 +187,11 @@
+-			return nil, messaging.ErrStreamFull
+-		}
+-	}
+-	return groups, nil
+-}
+-
+-func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message, reusable bool) (string, error) {
+-	groups, err := s.targets(ctx, topic)
++			return nil, false, messaging.ErrStreamFull
++		}
++		reliable = reliable && g.mode == messaging.AtLeastOnce
++	}
++	return groups, reliable, nil
++}
++
++// Recheck membership and capacity after copying. The append is atomic
++// across groups, including those that subscribed while the lock was free.
++func (s *Stream) enqueue(ctx context.Context, topic string, msg messaging.Message, src *original) (string, error) {
++	groups, reliable, err := s.targets(ctx, topic)
+@@ -198,17 +199,17 @@
+-		if reusable && s.topics != nil {
+-			s.snapshots.release(msg.Data)
+-		}
+-		if err != nil {
+-			return "", err
+-		}
+-		return msg.MessageID, nil
+-	}
+-	var src *original
+-	if reusable {
+-		if allReliable(groups) {
+-			src = &original{refs: len(groups), data: msg.Data}
+-		} else {
+-			// A new AtMostOnce queue subscribed while we were copying.
+-			msg.Data = msg.Data[:len(msg.Data):len(msg.Data)]
+-		}
+-	}
++		if src != nil && s.topics != nil {
++			s.snapshots.release(src)
++		}
++		return publishResult(msg.MessageID, err)
++	}
++	if src != nil && reliable {
++		src.refs.Store(int64(len(groups)))
++	} else if src != nil {
++		src = nil
++		// An AtMostOnce group joined. Detach the buffer from the pool.
++		msg.Data = msg.Data[:len(msg.Data):len(msg.Data)]
++	}
++	s.append(groups, topic, msg, src)
++	return msg.MessageID, nil
++}
++
++func (s *Stream) append(groups map[groupKey]*group, topic string, msg messaging.Message, src *original) {
+@@ -225 +225,0 @@
+-	return msg.MessageID, nil
+--- a/messaging/stream/redis/stream.go
++++ b/messaging/stream/redis/stream.go
+@@ -146 +146 @@
+-func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message) (string, error) {
++func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message, _ bool) (string, error) {
+--- a/messaging/worker.go
++++ b/messaging/worker.go
+@@ -7,0 +8 @@
++	"runtime"
+@@ -19,0 +21,5 @@
++		// Let workers overlap copies, but don't put a whole large batch on
++		// the scheduler's run queue. Slots cover copying only, never handlers.
++		if limit := 2 * runtime.GOMAXPROCS(0); p.deferred != nil && n > limit {
++			p.copySlots = make(chan struct{}, limit)
++		}
+@@ -115 +121 @@
+-				p.finishRead(&batch[i], false)
++				p.discardRead(batch[i])
+@@ -150 +156 @@
+-				p.finishRead(&msg, false)
++				p.discardRead(msg)
+@@ -158,0 +165,3 @@
++				if p.copySlots != nil && len(d.Data) >= ownership.WorkerCopySize {
++					p.copySlots <- struct{}{}
++				}
+@@ -172 +181 @@
+-func (p *subscriptionRunner) finishRead(msg *ReceivedMessage, deliver bool) {
++func (p *subscriptionRunner) discardRead(msg ReceivedMessage) {
+@@ -174 +183 @@
+-		*msg = p.deferred.FinishRead(*msg, deliver, ownership.Token{})
++		p.deferred.FinishRead(msg, false, ownership.Token{})
+@@ -180,2 +189,8 @@
+-	if r.work.Err() != nil {
+-		p.finishRead(&msg, false)
++	canceled := r.work.Err() != nil
++	if p.deferred != nil && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
++		msg = p.deferred.FinishRead(msg, !canceled, ownership.Token{})
++		if p.copySlots != nil {
++			<-p.copySlots
++		}
++	}
++	if canceled {
+@@ -184 +198,0 @@
+-	p.finishRead(&msg, true)

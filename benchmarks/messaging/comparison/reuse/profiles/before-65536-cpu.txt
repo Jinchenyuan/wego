@@ -1,0 +1,24 @@
+File: before.test
+Build ID: b8d939d8e6d20c19f6f1d3ef928155cf676dc641
+Type: cpu
+Time: 2026-12-31 17:45:01 HKT
+Duration: 5.01s, Total samples = 17s (339.47%)
+Showing nodes accounting for 11.94s, 70.24% of 17s total
+Dropped 232 nodes (cum <= 0.09s)
+Showing top 15 nodes out of 165
+      flat  flat%   sum%        cum   cum%
+     7.86s 46.24% 46.24%      7.86s 46.24%  runtime.memmove
+     0.85s  5.00% 51.24%      0.85s  5.00%  memeqbody
+     0.51s  3.00% 54.24%      0.51s  3.00%  runtime.futex
+     0.49s  2.88% 57.12%      0.49s  2.88%  runtime.procyieldAsm
+     0.48s  2.82% 59.94%      8.71s 51.24%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+     0.29s  1.71% 61.65%      0.72s  4.24%  runtime.lock2
+     0.23s  1.35% 63.00%      0.38s  2.24%  internal/sync.(*Mutex).Lock (inline)
+     0.20s  1.18% 64.18%      1.01s  5.94%  runtime.chanrecv
+     0.19s  1.12% 65.29%      0.19s  1.12%  time.runtimeNow
+     0.17s  1.00% 66.29%      0.59s  3.47%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+     0.15s  0.88% 67.18%      3.38s 19.88%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+     0.15s  0.88% 68.06%      0.19s  1.12%  runtime.tryDeferToSpanScan
+     0.13s  0.76% 68.82%      0.33s  1.94%  runtime.scanblock
+     0.12s  0.71% 69.53%      0.12s  0.71%  runtime.(*lfstack).pop
+     0.12s  0.71% 70.24%      0.13s  0.76%  runtime.stkbucket

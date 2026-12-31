@@ -1,0 +1,23 @@
+File: final.test
+Build ID: 1701afa0acd0840b4d87fb1c9aa900ab004dcd7f
+Type: alloc_objects
+Time: 2026-12-31 18:14:54 HKT
+Showing nodes accounting for 33269860, 100% of 33279626 total
+Dropped 39 nodes (cum <= 166398)
+Showing top 15 nodes out of 28
+      flat  flat%   sum%        cum   cum%
+   9454721 28.41% 28.41%    9454721 28.41%  slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+   9398007 28.24% 56.65%    9398007 28.24%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func2
+   5196089 15.61% 72.26%   14594096 43.85%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).handle
+   4858152 14.60% 86.86%    4858152 14.60%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).take
+   2392100  7.19% 94.05%    2392100  7.19%  internal/strconv.FormatUint
+   1966110  5.91%   100%    1966110  5.91%  internal/strconv.FormatInt
+      4681 0.014%   100%   14598777 43.87%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0%   100%    9179790 27.58%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0%   100%    7213680 21.68%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0%   100%    9179790 27.58%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0%   100%    7213680 21.68%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0%   100%    7213680 21.68%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0%   100%    9398007 28.24%  github.com/Jinchenyuan/wego/messaging.(*operation).enter
+         0     0%   100%   14594096 43.85%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0%   100%    9491293 28.52%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive

@@ -1,0 +1,23 @@
+File: before.test
+Build ID: b8d939d8e6d20c19f6f1d3ef928155cf676dc641
+Type: alloc_space
+Time: 2026-12-31 17:45:00 HKT
+Showing nodes accounting for 4967.37MB, 99.67% of 4983.91MB total
+Dropped 32 nodes (cum <= 24.92MB)
+Showing top 15 nodes out of 28
+      flat  flat%   sum%        cum   cum%
+ 1177.81MB 23.63% 23.63%  1177.81MB 23.63%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).take
+ 1138.14MB 22.84% 46.47%  1138.14MB 22.84%  slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+  914.68MB 18.35% 64.82%  1502.25MB 30.14%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*Stream).publishBorrowed
+  864.60MB 17.35% 82.17%   864.60MB 17.35%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func2
+  806.14MB 16.17% 98.34%  1670.73MB 33.52%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).handle
+   35.50MB  0.71% 99.06%    35.50MB  0.71%  internal/strconv.FormatUint
+      30MB   0.6% 99.66%       30MB   0.6%  internal/strconv.FormatInt
+    0.50MB  0.01% 99.67%  1764.38MB 35.40%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*consumer).receive
+         0     0% 99.67%  1532.25MB 30.74%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0% 99.67%  1502.25MB 30.14%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0% 99.67%  1532.25MB 30.74%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.67%  1502.25MB 30.14%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0% 99.67%  1502.25MB 30.14%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0% 99.67%   864.60MB 17.35%  github.com/Jinchenyuan/wego/messaging.(*operation).enter
+         0     0% 99.67%  1670.73MB 33.52%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process

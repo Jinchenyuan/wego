@@ -3,14 +3,20 @@
 local stream, delays, leases = unpack(KEYS)
 local group, owner = ARGV[1], ARGV[2]
 local limit, idle, cursor = tonumber(ARGV[3]), tonumber(ARGV[4]), ARGV[5]
-local t = redis.call('TIME')
-local now = t[1]*1000 + math.floor(t[2]/1000)
+-- Most reads have no delayed retries. Only fetch the server clock for
+-- an actual schedule or an idle scan, and reuse the first score for wait.
+local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
+local now
+if earliest[2] or cursor ~= '' then
+    local t = redis.call('TIME')
+    now = t[1]*1000 + math.floor(t[2]/1000)
+end
 local ids, due = {}, {}
 local nextCursor = ''
 
 local waiting = redis.call('XPENDING', stream, group, '-', '+', limit, 'retry')
 for _,p in ipairs(waiting) do ids[#ids+1] = p[1] end
-if #ids < limit then
+if #ids < limit and earliest[2] and tonumber(earliest[2]) <= now then
     local ready = redis.call('ZRANGEBYSCORE', delays, '-inf', now, 'LIMIT', 0, limit-#ids)
     for _,id in ipairs(ready) do
         local p = redis.call('XPENDING', stream, group, id, id, 1)
@@ -49,7 +55,10 @@ if #ids > 0 then
     redis.call('HDEL', leases, unpack(ids))
     if #due > 0 then redis.call('ZREM', delays, unpack(due)) end
 end
-local earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
+-- The due pass may have removed stale entries as well as claimed ones.
+if earliest[2] and tonumber(earliest[2]) <= now then
+    earliest = redis.call('ZRANGE', delays, 0, 0, 'WITHSCORES')
+end
 local wait = earliest[2] and math.max(0,tonumber(earliest[2])-now) or -1
 -- If no recovery work won priority, try the unread suffix in this round
 -- trip. When empty, the client still blocks outside Lua. New entries always

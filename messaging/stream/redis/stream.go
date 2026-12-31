@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Jinchenyuan/wego/messaging"
+	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -134,8 +136,18 @@ func (s *Stream) key(topic string) string {
 	return key
 }
 
+func init() { ownership.Register((*Stream).publishBorrowed) }
+
 // Publish appends an event without trimming any group's unread or pending work.
 func (s *Stream) Publish(ctx context.Context, topic string, msg messaging.Message) (string, error) {
+	return s.publish(ctx, topic, msg, false)
+}
+
+func (s *Stream) publishBorrowed(ctx context.Context, topic string, msg messaging.Message, _ bool) (string, error) {
+	return s.publish(ctx, topic, msg, true)
+}
+
+func (s *Stream) publish(ctx context.Context, topic string, msg messaging.Message, borrowed bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -159,6 +171,11 @@ func (s *Stream) Publish(ctx context.Context, topic string, msg messaging.Messag
 			return "", err
 		}
 		headers = encoded
+	}
+	// XAdd keeps the byte slice in its arguments. Hooks and custom
+	// clients may retain the command even when the write fails.
+	if borrowed {
+		msg.Data = slices.Clone(msg.Data)
 	}
 	err := s.client.XAdd(ctx, &redis.XAddArgs{
 		Stream: s.key(topic),

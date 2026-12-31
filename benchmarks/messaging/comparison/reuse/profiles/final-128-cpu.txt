@@ -1,0 +1,24 @@
+File: final.test
+Build ID: 1701afa0acd0840b4d87fb1c9aa900ab004dcd7f
+Type: cpu
+Time: 2026-12-31 18:14:49 HKT
+Duration: 5.02s, Total samples = 17520ms (349.16%)
+Showing nodes accounting for 8920ms, 50.91% of 17520ms total
+Dropped 232 nodes (cum <= 87.60ms)
+Showing top 15 nodes out of 151
+      flat  flat%   sum%        cum   cum%
+    1630ms  9.30%  9.30%     1630ms  9.30%  runtime.procyieldAsm
+    1170ms  6.68% 15.98%     1170ms  6.68%  time.runtimeNow
+     890ms  5.08% 21.06%     2350ms 13.41%  runtime.lock2
+     850ms  4.85% 25.91%      850ms  4.85%  runtime.futex
+     620ms  3.54% 29.45%     1680ms  9.59%  runtime.unlock2
+     550ms  3.14% 32.59%     2920ms 16.67%  runtime.chanrecv
+     540ms  3.08% 35.67%      540ms  3.08%  runtime.cputicks
+     530ms  3.03% 38.70%     1710ms  9.76%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+     360ms  2.05% 40.75%      360ms  2.05%  runtime.nanotime (inline)
+     330ms  1.88% 42.64%      330ms  1.88%  internal/runtime/atomic.(*Uint32).CompareAndSwap
+     320ms  1.83% 44.46%      840ms  4.79%  internal/sync.(*Mutex).Unlock (inline)
+     300ms  1.71% 46.18%     1550ms  8.85%  internal/sync.(*Mutex).Lock (inline)
+     290ms  1.66% 47.83%     5300ms 30.25%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+     280ms  1.60% 49.43%      560ms  3.20%  runtime.fpTracebackPartialExpand
+     260ms  1.48% 50.91%     2170ms 12.39%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*Stream).publishBorrowed

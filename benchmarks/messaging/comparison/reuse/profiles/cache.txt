@@ -1,0 +1,56 @@
+goos: linux
+goarch: amd64
+pkg: github.com/Jinchenyuan/wego/messaging/stream/memory
+cpu: 12th Gen Intel(R) Core(TM) i7-12700F
+BenchmarkSnapshotReuse/cold/1024-4         	  835525	       244.6 ns/op	4187.20 MB/s	    1064 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/1024-4         	  930252	       217.8 ns/op	4702.47 MB/s	    1064 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/1024-4         	 1000000	       221.3 ns/op	4627.23 MB/s	    1064 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/1024-4         	 1000000	       215.9 ns/op	4743.70 MB/s	    1064 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/1024-4         	 1092670	       220.9 ns/op	4636.57 MB/s	    1064 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/warm/1024-4         	13220413	        16.46 ns/op	62208.71 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/1024-4         	15203448	        15.85 ns/op	64623.25 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/1024-4         	14820990	        15.87 ns/op	64538.75 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/1024-4         	14823332	        15.78 ns/op	64887.26 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/1024-4         	15580790	        16.27 ns/op	62938.68 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/cold/32768-4        	   52292	      4357 ns/op	7521.56 MB/s	   32808 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/32768-4        	   51432	      4540 ns/op	7217.51 MB/s	   32808 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/32768-4        	   56719	      4262 ns/op	7689.05 MB/s	   32808 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/32768-4        	   55132	      4706 ns/op	6963.73 MB/s	   32808 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/32768-4        	   55346	      4273 ns/op	7668.67 MB/s	   32808 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/warm/32768-4        	  399859	       570.9 ns/op	57400.05 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/32768-4        	  435556	       562.2 ns/op	58288.71 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/32768-4        	  426388	       585.9 ns/op	55923.27 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/32768-4        	  436196	       558.3 ns/op	58691.87 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/32768-4        	  435874	       556.6 ns/op	58873.96 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/cold/65536-4        	   32310	      7415 ns/op	8837.83 MB/s	   65576 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/65536-4        	   29780	      8196 ns/op	7996.36 MB/s	   65576 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/65536-4        	   30258	      7814 ns/op	8386.96 MB/s	   65576 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/65536-4        	   28370	      8795 ns/op	7451.35 MB/s	   65576 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/65536-4        	   29560	      7736 ns/op	8471.66 MB/s	   65576 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/warm/65536-4        	  262966	       923.3 ns/op	70983.99 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/65536-4        	  249490	       899.0 ns/op	72896.17 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/65536-4        	  271905	       894.3 ns/op	73278.49 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/65536-4        	  262135	       903.6 ns/op	72530.75 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/65536-4        	  274736	       898.4 ns/op	72944.74 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/cold/131072-4       	   13546	     17189 ns/op	7625.14 MB/s	  131113 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/131072-4       	   14930	     16014 ns/op	8184.66 MB/s	  131113 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/131072-4       	   14720	     15908 ns/op	8239.14 MB/s	  131113 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/131072-4       	   15336	     15910 ns/op	8238.57 MB/s	  131113 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/131072-4       	   13654	     17400 ns/op	7532.93 MB/s	  131113 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/warm/131072-4       	  108720	      2180 ns/op	60118.87 MB/s	       1 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/131072-4       	  111252	      2196 ns/op	59681.16 MB/s	       1 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/131072-4       	  107214	      2181 ns/op	60105.29 MB/s	       1 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/131072-4       	  110280	      2249 ns/op	58284.63 MB/s	       1 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/131072-4       	  112342	      2162 ns/op	60619.11 MB/s	       1 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/cold/262144-4       	    5962	     33578 ns/op	7807.09 MB/s	  262187 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/262144-4       	    8072	     33605 ns/op	7800.72 MB/s	  262187 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/262144-4       	    6325	     38541 ns/op	6801.70 MB/s	  262186 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/262144-4       	    5608	     36981 ns/op	7088.57 MB/s	  262187 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/cold/262144-4       	    5682	     42294 ns/op	6198.20 MB/s	  262186 B/op	       3 allocs/op
+BenchmarkSnapshotReuse/warm/262144-4       	   65229	      3688 ns/op	71079.92 MB/s	       4 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/262144-4       	   65704	      3747 ns/op	69956.60 MB/s	       3 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/262144-4       	   60735	      3736 ns/op	70161.15 MB/s	       4 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/262144-4       	   65300	      3702 ns/op	70817.47 MB/s	       4 B/op	       0 allocs/op
+BenchmarkSnapshotReuse/warm/262144-4       	   64483	      3686 ns/op	71121.23 MB/s	       4 B/op	       0 allocs/op
+PASS
+ok  	github.com/Jinchenyuan/wego/messaging/stream/memory	11.843s

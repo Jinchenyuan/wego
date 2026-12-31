@@ -1,0 +1,147 @@
+--- a/messaging/internal/ownership/receive.go
++++ b/messaging/internal/ownership/receive.go
+@@ -11,2 +11,3 @@
+-// Receiver lends large messages to the runtime. The runtime must finish
+-// each loan exactly once, even if validation fails or work is canceled.
++// ReceiveInto may reuse the runtime's empty scratch slice. When deferred
++// is true the runtime must finish each large read exactly once, including
++// on validation failure or cancellation. Public Receive never borrows.
+@@ -14 +15 @@
+-	ReceiveDeferred(context.Context, int, Token) ([]M, error)
++	ReceiveInto(ctx context.Context, limit int, dst []M, deferred bool, token Token) ([]M, error)
+--- a/messaging/runtime.go
++++ b/messaging/runtime.go
+@@ -38 +38,2 @@
+-	deferred      ownership.Receiver[ReceivedMessage]
++	receiver      ownership.Receiver[ReceivedMessage]
++	deferred      bool
+--- a/messaging/stream/memory/consumer.go
++++ b/messaging/stream/memory/consumer.go
+@@ -22,8 +22,4 @@
+-	return c.receive(ctx, limit, false)
+-}
+-
+-func (c *consumer) ReceiveDeferred(ctx context.Context, limit int, _ ownership.Token) ([]messaging.ReceivedMessage, error) {
+-	return c.receive(ctx, limit, true)
+-}
+-
+-func (c *consumer) receive(ctx context.Context, limit int, deferred bool) ([]messaging.ReceivedMessage, error) {
++	return c.ReceiveInto(ctx, limit, nil, false, ownership.Token{})
++}
++
++func (c *consumer) ReceiveInto(ctx context.Context, limit int, dst []messaging.ReceivedMessage, deferred bool, _ ownership.Token) ([]messaging.ReceivedMessage, error) {
+@@ -58 +54,5 @@
+-			batch, owned := c.take(n)
++			if cap(dst) < n {
++				dst = make([]messaging.ReceivedMessage, n)
++			}
++			batch := dst[:n]
++			owned := c.take(batch)
+@@ -81 +81 @@
+-func (c *consumer) take(n int) ([]messaging.ReceivedMessage, int) {
++func (c *consumer) take(batch []messaging.ReceivedMessage) int {
+@@ -84 +83,0 @@
+-	batch := make([]messaging.ReceivedMessage, n)
+@@ -90 +89 @@
+-		batch[i].Delivery = d.Delivery
++		batch[i] = messaging.ReceivedMessage{Delivery: d.Delivery}
+@@ -112,2 +110,0 @@
+-		} else if d.exclusive {
+-			owned++
+@@ -115,4 +112,9 @@
+-			batch[i].Ack = sharedDelivery
+-		}
+-	}
+-	g.ready -= n
++			if d.exclusive {
++				owned++
++			} else {
++				batch[i].Ack = sharedDelivery
++			}
++			recycleEntry(d)
++		}
++	}
++	g.ready -= len(batch)
+@@ -122 +124 @@
+-	return batch, owned
++	return owned
+@@ -237,2 +239,5 @@
+-	for entry := g.head; entry != nil; entry = entry.next {
+-		s.release(entry.original)
++	for d := g.head; d != nil; {
++		next := d.next
++		s.release(d.original)
++		recycleEntry(d)
++		d = next
+@@ -264,0 +270 @@
++		recycleEntry(r.delivery)
+--- a/messaging/stream/memory/stream.go
++++ b/messaging/stream/memory/stream.go
+@@ -74,0 +75,15 @@
++}
++
++// Only queue records are recycled. A receipt belongs to one attempt
++// forever, and requeue transfers the record without releasing it.
++var entries = sync.Pool{New: func() any { return new(entry) }}
++
++func newEntry(topic string, msg messaging.Message) *entry {
++	d := entries.Get().(*entry)
++	d.Message, d.Topic = msg, topic
++	return d
++}
++
++func recycleEntry(d *entry) {
++	*d = entry{}
++	entries.Put(d)
+@@ -184 +199 @@
+-	first := &entry{Delivery: messaging.Delivery{Message: msg, Topic: topic}}
++	first := newEntry(topic, msg)
+@@ -225,0 +241,3 @@
++		if first != nil {
++			recycleEntry(first)
++		}
+@@ -245 +263 @@
+-			d = &entry{Delivery: messaging.Delivery{Message: msg, Topic: topic}}
++			d = newEntry(topic, msg)
+--- a/messaging/worker.go
++++ b/messaging/worker.go
+@@ -19,2 +19,3 @@
+-	if n > 1 && p.run.opts.mode == AtLeastOnce {
+-		p.deferred, _ = p.consumer.(ownership.Receiver[ReceivedMessage])
++	p.receiver, _ = p.consumer.(ownership.Receiver[ReceivedMessage])
++	p.deferred = p.receiver != nil && n > 1 && p.run.opts.mode == AtLeastOnce
++	if p.deferred {
+@@ -26 +27 @@
+-		if p.deferred != nil && n > limit {
++		if n > limit {
+@@ -91,0 +93,6 @@
++	// Only the receiver goroutine owns these slots. Large one-off batches
++	// may overflow the scratch space, but never raise the retention limit.
++	var scratch []ReceivedMessage
++	if p.receiver != nil {
++		scratch = make([]ReceivedMessage, 0, min(free, 128))
++	}
+@@ -114,2 +121,2 @@
+-		if p.deferred != nil {
+-			batch, err = p.deferred.ReceiveDeferred(r.reads, free, ownership.Token{})
++		if p.receiver != nil {
++			batch, err = p.receiver.ReceiveInto(r.reads, free, scratch, p.deferred, ownership.Token{})
+@@ -124,0 +132,3 @@
++			}
++			if p.receiver != nil {
++				clear(batch)
+@@ -173,0 +184,4 @@
++		// Workers received values. Do not retain payloads while idle.
++		if p.receiver != nil {
++			clear(batch)
++		}
+@@ -185,2 +199,2 @@
+-	if p.deferred != nil && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
+-		p.deferred.FinishRead(msg, false, ownership.Token{})
++	if p.deferred && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
++		p.receiver.FinishRead(msg, false, ownership.Token{})
+@@ -193,2 +207,2 @@
+-	if p.deferred != nil && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
+-		msg = p.deferred.FinishRead(msg, !canceled, ownership.Token{})
++	if p.deferred && len(msg.Delivery.Data) >= ownership.WorkerCopySize {
++		msg = p.receiver.FinishRead(msg, !canceled, ownership.Token{})

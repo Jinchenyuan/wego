@@ -1,0 +1,23 @@
+File: before.test
+Build ID: b8d939d8e6d20c19f6f1d3ef928155cf676dc641
+Type: delay
+Time: 2026-12-31 17:45:06 HKT
+Showing nodes accounting for 2.60s, 99.81% of 2.60s total
+Dropped 83 nodes (cum <= 0.01s)
+Showing top 15 nodes out of 77
+      flat  flat%   sum%        cum   cum%
+     2.07s 79.44% 79.44%      2.07s 79.46%  sync.(*Mutex).Unlock (partial-inline)
+     0.53s 20.37% 99.81%      0.53s 20.37%  runtime.unlock (partial-inline)
+         0     0% 99.81%      0.01s  0.51%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).collect
+         0     0% 99.81%      0.98s 37.73%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0% 99.81%      0.98s 37.51%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0% 99.81%         1s 38.24%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.81%      0.98s 37.51%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0% 99.81%      0.98s 37.51%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0% 99.81%      1.17s 44.83%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0% 99.81%      0.14s  5.26%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive
+         0     0% 99.81%      0.98s 37.70%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).settle
+         0     0% 99.81%      1.17s 45.14%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0% 99.81%      0.14s  5.26%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func4
+         0     0% 99.81%      0.16s  6.18%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+         0     0% 99.81%      0.98s 37.51%  github.com/Jinchenyuan/wego/messaging/internal/ownership.Register[go.shape.*uint8,go.shape.struct { MessageID string; Key string; Type string; Data []uint8; Headers map[string]string }].func1.1

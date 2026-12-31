@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Jinchenyuan/wego/messaging/internal/ownership"
 )
 
 // A run is published before opening consumers so Stop can interrupt startup.
@@ -33,6 +35,9 @@ type subscriptionRunner struct {
 	run           *consumerRuntime
 	sub           Subscription
 	consumer      Consumer
+	receiver      ownership.Receiver[ReceivedMessage]
+	deferred      bool
+	copySlots     chan struct{}
 	leaseDuration time.Duration
 }
 

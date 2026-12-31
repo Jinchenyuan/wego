@@ -13,10 +13,22 @@ import (
 var recoverySource string
 var recoverEntries = redis.NewScript(recoverySource)
 
+// No other reader can park a retry in a private group. Named groups
+// always check Redis because another process can submit a retry at any time.
+func (c *consumer) needsRecovery() bool {
+	return c.privateUntil.IsZero() || c.retried.Load() || !time.Now().Before(c.privateUntil)
+}
+
 func (c *consumer) recoverPending(ctx context.Context, limit int) ([]messaging.ReceivedMessage, error) {
 	cursor := ""
-	if !time.Now().Before(c.nextScan) {
+	start := time.Now()
+	if !start.Before(c.nextScan) {
 		cursor = c.cursor
+	}
+	c.privateUntil = time.Time{}
+	if c.cfg.Group == "" {
+		// A concurrent retry must invalidate even a scan already in flight.
+		c.retried.Store(false)
 	}
 	// Limit Lua work and stack use even for very large Receive limits.
 	rows, err := recoverEntries.Run(ctx, c.stream.client, c.keys[:3], c.group, c.owner,
@@ -41,6 +53,12 @@ func (c *consumer) recoverPending(ctx context.Context, limit int) ([]messaging.R
 		c.cursor = next
 		if next == "0-0" {
 			c.nextScan = time.Now().Add(c.stream.opts.interval)
+		}
+	}
+	if c.cfg.Group == "" && len(rows) == 2 && c.cursor == "0-0" && wait < 0 {
+		c.privateUntil = start.Add(5 * time.Millisecond)
+		if c.nextScan.Before(c.privateUntil) {
+			c.privateUntil = c.nextScan
 		}
 	}
 	batch := make([]messaging.ReceivedMessage, 0, len(rows)-2)

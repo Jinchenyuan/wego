@@ -1,0 +1,23 @@
+File: final.test
+Build ID: 1701afa0acd0840b4d87fb1c9aa900ab004dcd7f
+Type: delay
+Time: 2026-12-31 18:14:59 HKT
+Showing nodes accounting for 6017.75ms, 99.93% of 6022.26ms total
+Dropped 106 nodes (cum <= 30.11ms)
+Showing top 15 nodes out of 59
+      flat  flat%   sum%        cum   cum%
+ 5478.92ms 90.98% 90.98%  5481.78ms 91.03%  sync.(*Mutex).Unlock (partial-inline)
+  538.83ms  8.95% 99.93%   538.83ms  8.95%  runtime.unlock (partial-inline)
+         0     0% 99.93%  2940.95ms 48.83%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).send
+         0     0% 99.93%  2936.02ms 48.75%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).wego.func7
+         0     0% 99.93%  2948.94ms 48.97%  github.com/Jinchenyuan/wego/benchmarks/messaging/comparison.(*run).window.func2
+         0     0% 99.93%  2936.02ms 48.75%  github.com/Jinchenyuan/wego/messaging.(*Service).Publish
+         0     0% 99.93%  2936.02ms 48.75%  github.com/Jinchenyuan/wego/messaging.(*Service).publish
+         0     0% 99.93%  2591.94ms 43.04%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).process
+         0     0% 99.93%   147.55ms  2.45%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).receive
+         0     0% 99.93%  2432.25ms 40.39%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).settle
+         0     0% 99.93%  2604.60ms 43.25%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func3
+         0     0% 99.93%   147.55ms  2.45%  github.com/Jinchenyuan/wego/messaging.(*subscriptionRunner).start.func4
+         0     0% 99.93%      139ms  2.31%  github.com/Jinchenyuan/wego/messaging.Message.Clone
+         0     0% 99.93%  2936.02ms 48.75%  github.com/Jinchenyuan/wego/messaging/internal/ownership.Register[go.shape.*uint8,go.shape.struct { MessageID string; Key string; Type string; Data []uint8; Headers map[string]string }].func1.1
+         0     0% 99.93%  2936.02ms 48.75%  github.com/Jinchenyuan/wego/messaging/stream/memory.(*Stream).publishBorrowed

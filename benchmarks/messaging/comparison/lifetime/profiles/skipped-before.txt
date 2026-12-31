@@ -1,0 +1,25 @@
+goos: linux
+goarch: amd64
+pkg: github.com/Jinchenyuan/wego/messaging/stream/memory
+cpu: 12th Gen Intel(R) Core(TM) i7-12700F
+BenchmarkSkippedPublish/empty-4         	   36721	      7082 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/empty-4         	   36109	      6845 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/empty-4         	   36722	      6614 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/empty-4         	   34778	      6753 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/empty-4         	   36796	      7097 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/full-4          	   34459	      6856 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/full-4          	   35623	      6995 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/full-4          	   33441	      6967 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/full-4          	   34880	      7425 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/full-4          	   36000	      6816 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/closed-4        	   34268	      6746 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/closed-4        	   35744	      7237 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/closed-4        	   34388	      7267 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/closed-4        	   35998	      6740 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/closed-4        	   35226	      6744 ns/op	   65537 B/op	       1 allocs/op
+BenchmarkSkippedPublish/rejected-4      	   37368	      6557 ns/op	   65585 B/op	       2 allocs/op
+BenchmarkSkippedPublish/rejected-4      	   33776	      7919 ns/op	   65584 B/op	       2 allocs/op
+BenchmarkSkippedPublish/rejected-4      	   32670	      7044 ns/op	   65584 B/op	       2 allocs/op
+BenchmarkSkippedPublish/rejected-4      	   33882	      7293 ns/op	   65584 B/op	       2 allocs/op
+BenchmarkSkippedPublish/rejected-4      	   33631	      7206 ns/op	   65585 B/op	       2 allocs/op
+PASS

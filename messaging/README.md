@@ -115,8 +115,8 @@ a rejection. They receive a `Result` after the publish or settlement attempt.
 failures. Middleware cannot access acknowledgement handles.
 
 Publish hooks run after validation and may inject headers into the service's
-copy. A rejection prevents the write. Each consume attempt uses a private
-header snapshot. Consume hooks run inside the handler deadline, and rejection
+copy. A rejection prevents both the payload copy and the write. Each consume
+attempt uses a private header snapshot. Consume hooks run inside the handler deadline, and rejection
 follows the handler retry policy. Entry panics become `ErrMiddlewarePanic`.
 Completion panics are reported without changing the outcome. Hooks and
 observers must be safe for concurrent calls and return promptly.
@@ -199,10 +199,44 @@ see the [Mesa integration guide](../docs/guides/messaging.md#mesa-integration).
   moves the original event to the tail of its queue. Closing a named
   consumer returns its pending messages to the same group's tail and
   invalidates their handles. The next delivery increments `Attempt`.
+  Each delivery owns writable data and headers, even after acknowledgement.
+  A handler can retain or modify them without affecting retries or other groups.
   The memory backend supports immediate retries only. It has no delayed
   retry queue or dead-letter storage.
 - Closing a consumer or stream wakes blocked reads. Closing the stream
   discards all queues. Nothing survives a process restart.
+
+### Payload lifetime in Memory
+
+The service automatically checks queue membership and capacity before
+copying payloads of 32 KiB or more. It checks again under the queue lock
+when committing the publish. Smaller messages use a single admission check
+after copying. No payload copy runs under the queue lock.
+
+Groups can share a private original. A retry moves the same original back
+to the queue. In a concurrent `AtLeastOnce` subscription, workers create
+independent copies of large deliveries before running middleware. The
+runtime bounds concurrent copies separately from handler concurrency.
+Manual `Receive` calls always return independent writable deliveries.
+
+Memory decides whether to transfer or copy each delivery independently,
+including in batches that mix retries, sizes and shared messages. The
+runtime reuses up to 128 receive slots per subscription and clears them
+after dispatch. Each acknowledgement handle belongs to one attempt.
+Applications can keep a manual receive result or a handler's delivery.
+
+The stream automatically reuses private payload buffers from 1 KiB through
+256 KiB once the last group and reader have finished. Size classes share
+an 8 MiB idle budget per stream, measured by buffer capacity. A busy size
+can use the whole budget. When another size needs space, Memory first
+evicts buffers from the class occupying the most bytes. Queued messages,
+pending deliveries and application copies consume additional memory.
+
+The first cached buffer starts a single timer. Every 60 seconds it checks
+for cache activity. After a full quiet interval, it drops the idle buffers
+and their lists and stops. This normally takes 60–120 seconds after the
+last use. A new return restarts the timer. Closing the stream clears the
+cache immediately. No configuration or dedicated worker is required.
 
 ## Try a custom stream
 
@@ -241,9 +275,12 @@ if err != nil {
 fmt.Println(id)
 ```
 
-A message needs a nonblank type or a nonempty byte payload. Service.Publish
-copies the payload and headers before handing them to the stream. An empty
-MessageID gets a random ID. A successful backend must return the supplied ID.
+A message needs a nonblank type or a nonempty byte payload. Keep the
+data and headers unchanged during `Service.Publish`. Once it returns,
+you may reuse both, including on error. Built-in adapters isolate retained
+data internally. Custom publishers receive independently owned data and
+headers. Calling `Stream.Publish` directly transfers ownership to the backend.
+An empty MessageID gets a random ID. A successful backend must return the supplied ID.
 For a caller-initiated retry after an uncertain result, reuse an explicit ID.
 A shared ID alone does not deduplicate business effects.
 
